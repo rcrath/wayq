@@ -3,8 +3,9 @@
 #include <atomic>
 #include <deque>
 #include "IO.h"
+#include "SpectrumTap.h"
 
-static constexpr const char* PLUGIN_VERSION = "v0.1.1-alpha";
+static constexpr const char* PLUGIN_VERSION = "v1.0.0";
 
 class WayQAudioProcessor : public juce::AudioProcessor,
                            public juce::ChangeBroadcaster
@@ -47,6 +48,12 @@ public:
     // Public APVTS — matches rhythmecho so the Stage-2 TopPanel port reads
     // proc_.apvts directly. getAPVTS() is kept as the existing accessor.
     juce::AudioProcessorValueTreeState apvts;
+
+    // Spectrum feeds for the graph's input/output signal viewers. The GUI
+    // enables/disables them via their atomic flags; a disabled tap costs one
+    // flag check per block on the audio thread.
+    SpectrumTap inputTap;
+    SpectrumTap outputTap;
 
     // Flags read/written by the top panel (message thread). Not audio-thread
     // critical; atomic for safety. perfModeActive skips the modified-preset
@@ -117,6 +124,19 @@ public:
     // Sticky across preset loads: captured before any state change in
     // loadFromSlot() and restored after; never written into slot XML.
     static constexpr const char* PID_BYPASS = "bypass";
+
+    // M/S mode — when true, IO::processBlock encodes the stereo input to
+    // Mid/Side before the per-channel EQ (channel A = Mid, channel B = Side)
+    // and decodes back to L/R after. A normal parameter: saves with presets
+    // and is automatable, unlike PID_BYPASS. Default false (plain stereo A/B).
+    static constexpr const char* PID_MS_MODE = "msMode";
+
+    // Mix — dry/EQ'd blend in L/R mode (0 = dry, 1 = fully EQ'd), mid/side
+    // balance in M/S mode (0 = mono/mid only, 1 = side only). A normal
+    // parameter: saves with presets and is automatable. Factory default 1.0;
+    // the footer mode button loads each mode's own default on a click
+    // (L/R = 100%, M/S = 50%).
+    static constexpr const char* PID_MIX = "mix";
 
 private:
     IO io_;

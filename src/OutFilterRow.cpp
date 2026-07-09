@@ -8,20 +8,53 @@ namespace
 {
     constexpr float kDisplayDbRange  = 15.0f;   // ±dB visible vertical span
     constexpr int   kHandleHitPx     = 10;      // grab radius for HP/LP/bell dots
-    constexpr int   kHandleDotR      = 5;       // radius of the gold grab dot
+    constexpr int   kHandleDotR      = 10;      // radius of the gold grab dot (doubled 07/05)
     constexpr float kFreqEdgeInsetPx = 10.0f;   // inset of 20 Hz / 20 kHz from cell edges
                                                 // — matches how slider thumbs travel
                                                 // inside their tracks, not edge-to-edge.
 
     constexpr float kBracketArmGapPx     =  4.0f;   // min gap from bell dot centre to arm
     constexpr float kBracketArmEdgePadPx =  8.0f;   // min gap from arm tip to cell edge
-    constexpr float kBracketHitH         = 12.0f;
-    constexpr float kBracketCapH         = 12.0f;
+    constexpr float kBracketHitH         = 26.0f;
+    constexpr float kBracketCapH         = 32.0f;
     constexpr float kBracketQPxPerOctave = 70.0f;
+    constexpr float kBracketTipSlopPx    = 10.0f;   // horizontal grab slop around a Q tip
     constexpr float kFineSensitivity     = 0.1f;   // shift-held fine-tune multiplier
 
     // Baxandall (modeX) tilt handles drawn from yinyang.svg.
     constexpr float kYinyangDispR        = 14.0f;   // SVG outer radius 95 → this many screen px
+
+    // Response-curve dB cap. The curve is drawn UNCLAMPED so it exits the cell
+    // at its true slope (the stroke is clipped to the cell instead); this cap
+    // only keeps an extreme response from producing huge path coordinates.
+    constexpr float kCurveDbCap          = 60.0f;
+
+    // Branding watermarks behind the curves — as bright as they can be
+    // without competing with the curves, handles, and spectrum (all of which
+    // draw OVER them). Single numbers for later taste tweaks.
+    constexpr float kWordmarkAlpha       = 0.8f;    // "WayQ" text, bottom-left quadrant
+    constexpr float kLogoAlpha           = 0.7f;    // Way Music logo, top-right quadrant
+
+    // Spectrum viewers, coloured from the top-bar button style sheet: input
+    // (signal at rest, pre-EQ) = the buttons' rest-text pale teal-white;
+    // output (the result) = the buttons' active bright teal.
+    constexpr juce::uint32 kSpecInColour  = GC::BTN_TEXT;
+    constexpr juce::uint32 kSpecOutColour = GC::BTN_ACTIVE;
+    constexpr float kSpecFillAlpha        = 0.16f;
+    constexpr float kSpecLineAlpha        = 0.55f;
+    constexpr int   kSpecFps              = 30;     // GUI pull/repaint rate
+    constexpr int   kSpecPxStep           = 2;      // horizontal path resolution
+
+    // Hover readout (issue #4): freq/gain chip over non-control graph area,
+    // self-expiring this many ms after the cursor stops moving.
+
+    // User-visible channel letter: normal stereo shows L/R, M/S mode shows M/S.
+    // channel 0 = A slot (L or M), channel 1 = B slot (R or S).
+    juce::String channelModeLetter (bool msMode, int channel)
+    {
+        if (msMode) return channel == 0 ? "M" : "S";
+        return channel == 0 ? "L" : "R";
+    }
 }
 
 // Physical arm limits: from just outside the bell dot to just inside the cell edge.
@@ -135,23 +168,27 @@ OutFilterRow::OutFilterRow (const juce::String& labelText,
             }
             repaint();
         };
-        addAndMakeVisible (knobs_[k]);
+        // Child but never visible: the rotary painter always draws its noon
+        // tick in solid SLIDER_NOTCH, so a "transparent" parked slider still
+        // leaves a white scrap at the cell's top center if allowed to paint.
+        addChildComponent (knobs_[k]);
     }
 
-    // Tab buttons: visually transparent so OutFilterRow::paint() owns rendering.
-    // outlineColourId override hides the LookAndFeel default rounded-rect border
-    // that's drawn around every TextButton.
-    auto styleTab = [] (DoubleClickTextButton& b)
+    // Channel tab buttons — real buttons in the left gutter (unlinked only),
+    // modeled on the link button's scheme: Ch L lights teal (the channel A
+    // curve color) when active, Ch R lights amber (the channel B curve color).
+    auto styleTab = [] (DoubleClickTextButton& b, juce::uint32 activeBg)
     {
-        b.setClickingTogglesState (true);
-        b.setColour (juce::TextButton::buttonColourId,    juce::Colours::transparentBlack);
-        b.setColour (juce::TextButton::buttonOnColourId,  juce::Colours::transparentBlack);
-        b.setColour (juce::TextButton::textColourOffId,   juce::Colours::transparentBlack);
-        b.setColour (juce::TextButton::textColourOnId,    juce::Colours::transparentBlack);
-        b.setColour (juce::ComboBox::outlineColourId,     juce::Colours::transparentBlack);
+        // Lit state is owned by selectChannel() — never by the click itself,
+        // so the two tabs can't drift into both-lit or neither-lit.
+        b.setClickingTogglesState (false);
+        b.setColour (juce::TextButton::buttonColourId,   juce::Colour (GC::LINK_BG));
+        b.setColour (juce::TextButton::buttonOnColourId, juce::Colour (activeBg));
+        b.setColour (juce::TextButton::textColourOffId,  juce::Colour (GC::LINK_TEXT));
+        b.setColour (juce::TextButton::textColourOnId,   juce::Colour (GC::LINK_BG));
     };
-    styleTab (tabA_);
-    styleTab (tabB_);
+    styleTab (tabA_, GC::TITLE_RHYTHM);   // teal when active
+    styleTab (tabB_, GC::TITLE_ECHO);     // amber when active
 
     // Bell peak (mid freq+gain thumb) gets z-priority over the channel buttons:
     // when a click lands within the peak's grab radius, the button refuses the
@@ -179,8 +216,8 @@ OutFilterRow::OutFilterRow (const juce::String& labelText,
     tabB_.onClick = [this] { if (! linked_) selectChannel (1); };
     tabA_.onDoubleClick = [this] { resetChannelDefaults (0); };
     tabB_.onDoubleClick = [this] { if (! linked_) resetChannelDefaults (1); };
-    tabA_.setTooltip ("Channel A. Double-click to reset A's filter to defaults.");
-    tabB_.setTooltip ("Channel B. Double-click to reset B's filter to defaults.");
+    // Captions/tooltips (L/R normal, M/S in M/S mode) are set by
+    // onMsModeChanged(), called once below at construction time.
     addAndMakeVisible (tabA_);
     addAndMakeVisible (tabB_);
 
@@ -198,26 +235,29 @@ OutFilterRow::OutFilterRow (const juce::String& labelText,
     };
     addAndMakeVisible (linkBtn_);
 
-    // Combined delta/polarity button per channel: single click cycles 0 (off) → 1 (Δ) → 2 (Ø) → 1 → 2...
-    // Double-click resets to state 0. B button hidden when linked.
-    auto setupDeltaPolBtn = [&] (DoubleClickTextButton& btn, bool isB)
+    // Combined delta/polarity button per channel: single click cycles 0 (off) → 1 (Δ) → 2 (Ø) → 0...
+    // Double-click resets to state 0. Link semantics: linked = one control
+    // (channel A's button) drives BOTH channels, B's button hidden — no
+    // channel distinction while linked. Unlinked = both buttons, per-channel.
+    // In M/S mode polarity (2) is unavailable — the cycle skips it.
+    auto setupDeltaPolBtn = [&] (DoubleClickTextButton& btn)
     {
         btn.setColour (juce::TextButton::buttonColourId,   juce::Colour (GC::FAFO_TRACK_BG));
         btn.setColour (juce::TextButton::buttonOnColourId, juce::Colour (GC::TAB_ACTIVE));
         btn.setColour (juce::TextButton::textColourOffId,  juce::Colour (GC::TAB_ACTIVE));
         btn.setColour (juce::TextButton::textColourOnId,   juce::Colour (GC::BG));
         btn.setComponentID ("unifont");
-        btn.setTooltip (isB ? "Ch B: click to cycle — delta monitor / polarity flip. Double-click to reset."
-                            : "Click to cycle — delta monitor / polarity flip. Double-click to reset normal.");
         addAndMakeVisible (btn);
     };
-    setupDeltaPolBtn (deltaPolarityBtn_,   false);
-    setupDeltaPolBtn (deltaPolarityBtn_B_, true);
+    setupDeltaPolBtn (deltaPolarityBtn_);
+    setupDeltaPolBtn (deltaPolarityBtn_B_);
+    updateDeltaTooltips();
 
     deltaPolarityBtn_.onClick = [this]
     {
         const int cur  = (int) *apvts_.getRawParameterValue (deltaPid_[0]);
-        const int next = (cur == 0) ? 1 : (cur == 1) ? 2 : 1;
+        const int next = msMode_ ? (cur == 0 ? 1 : 0)
+                                 : (cur == 0) ? 1 : (cur == 1) ? 2 : 0;
         auto write = [this, next] (int chan)
         {
             if (auto* p = apvts_.getParameter (deltaPid_[chan]))
@@ -239,7 +279,8 @@ OutFilterRow::OutFilterRow (const juce::String& labelText,
     deltaPolarityBtn_B_.onClick = [this]
     {
         const int cur  = (int) *apvts_.getRawParameterValue (deltaPid_[1]);
-        const int next = (cur == 0) ? 1 : (cur == 1) ? 2 : 1;
+        const int next = msMode_ ? (cur == 0 ? 1 : 0)
+                                 : (cur == 0) ? 1 : (cur == 1) ? 2 : 0;
         if (auto* p = apvts_.getParameter (deltaPid_[1]))
             p->setValueNotifyingHost (p->convertTo0to1 ((float) next));
     };
@@ -284,6 +325,7 @@ OutFilterRow::OutFilterRow (const juce::String& labelText,
     apvts_.addParameterListener (deltaPid_[1], this);
     apvts_.addParameterListener (eqModeXPid_[0], this);
     apvts_.addParameterListener (eqModeXPid_[1], this);
+    apvts_.addParameterListener ("msMode", this);
 
     for (int k = 0; k < NumKnobs; ++k)
     {
@@ -300,56 +342,120 @@ OutFilterRow::OutFilterRow (const juce::String& labelText,
     syncDeltaButtonsFromParam();
     syncEqModeXButtonFromParam();
 
+    // Pick up M/S mode as it stands right now (e.g. reopening the editor
+    // with M/S already on) — unlinks + grays the link button and sets the
+    // L/R vs. M/S captions to match. A rebuilt editor can't know the real
+    // pre-M/S link state; the setLinked(true) above is only the startup
+    // default, so it must not count as "was linked before M/S" — otherwise
+    // the first M/S -> L/R switch would engage the link on its own.
+    onMsModeChanged (*apvts_.getRawParameterValue ("msMode") > 0.5f);
+    if (msMode_)
+        preMsLinked_ = false;
+
+    // L/R <-> M/S mode button — same look as the top bar's toggles; drives
+    // the processor's msMode parameter. Caption/labels sync in onMsModeChanged.
+    {
+        const auto controlBg = juce::Colour (GC::BTN_BG);
+        msModeBtn_.setColour (juce::TextButton::buttonColourId,   controlBg);
+        msModeBtn_.setColour (juce::TextButton::buttonOnColourId, juce::Colour (GC::BTN_ACTIVE));
+        msModeBtn_.setColour (juce::TextButton::textColourOffId,  juce::Colour (GC::BTN_TEXT));
+        msModeBtn_.setColour (juce::TextButton::textColourOnId,   juce::Colour (GC::ZONE_BG));
+        msModeBtn_.setClickingTogglesState (true);
+        msModeBtn_.setTooltip ("L/R = normal stereo. M/S = left tab EQs the mid (center), right tab the side (stereo edges).");
+        msModeBtn_.setToggleState (*apvts_.getRawParameterValue ("msMode") > 0.5f,
+                                   juce::dontSendNotification);
+        msModeBtn_.onClick = [this]
+        {
+            const bool on = msModeBtn_.getToggleState();
+            if (auto* p = apvts_.getParameter ("msMode"))
+            {
+                p->beginChangeGesture();
+                p->setValueNotifyingHost (on ? 1.0f : 0.0f);
+                p->endChangeGesture();
+            }
+            // A user mode switch loads that mode's mix default: L/R = 100%
+            // (fully EQ'd), M/S = 50% (neutral). Only on a click — preset
+            // loads and host automation of the mode leave the mix alone.
+            if (auto* m = apvts_.getParameter ("mix"))
+            {
+                m->beginChangeGesture();
+                m->setValueNotifyingHost (on ? 0.5f : 1.0f);
+                m->endChangeGesture();
+            }
+        };
+        addAndMakeVisible (msModeBtn_);
+
+        // Mix knob — rotary, centre tick at noon (see WayQLookAndFeel's
+        // rotary painter), double-click default follows the mode.
+        mixKnob_.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+        mixKnob_.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+        mixKnob_.setColour (juce::Slider::backgroundColourId, juce::Colour (GC::SLIDER_BG));
+        mixKnob_.setColour (juce::Slider::trackColourId,      juce::Colour (GC::SLIDER_FILL));
+        mixKnob_.setColour (juce::Slider::thumbColourId,      juce::Colour (GC::SLIDER_NOTCH));
+        mixKnob_.setTooltip ("mix — L/R mode: dry against EQ'd, default 100%. M/S mode: mono (left end) to sides (right end), default 50% = neutral. Level stays flat across the travel.");
+        addAndMakeVisible (mixKnob_);
+        mixAttach_ = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
+            apvts_, "mix", mixKnob_);
+
+        auto setupEndLabel = [&] (juce::Label& l, juce::Justification j)
+        {
+            l.setJustificationType (j);
+            l.setColour (juce::Label::textColourId, juce::Colour (GC::LABEL_DIM));
+            l.setFont (getAveriaFont (12.0f));
+            addAndMakeVisible (l);
+        };
+        setupEndLabel (mixLeftLabel_,  juce::Justification::centredLeft);
+        setupEndLabel (mixRightLabel_, juce::Justification::centredRight);
+    }
+
     yinyangDrawable_ = juce::Drawable::createFromImageData (
         BinaryData::yinyang_svg, (size_t) BinaryData::yinyang_svgSize);
+
+    wayMusicLogo_ = juce::ImageCache::getFromMemory (
+        BinaryData::WayMusicLight740x371_png,
+        BinaryData::WayMusicLight740x371_pngSize);
 }
 
 juce::Rectangle<int> OutFilterRow::cellBounds() const
 {
-    const float kW = (float) getWidth() / 626.0f;
-
-    // Symmetric left/right graph margins, both equal to the right "L" margin
-    // (the gap from the graph cell's right edge to the window edge, where the
-    // link button sits). The 2x2 button block lives inside the left margin
-    // (see resized()); the graph fills the wide middle.
-    const int cellRight = (int)(GUIConstants::WORKAREA_END * kW);   // unchanged right edge
-    const int margin    = getWidth() - cellRight;                   // = L-margin width
-    const int cellLeft  = margin;                                   // mirror on the left
+    // Graph cell: FRAME_MARGIN in from the left window edge, running up to
+    // the control rail on the right (rail + gap + frame reserved).
+    const int cellLeft  = GUIConstants::FRAME_MARGIN;
+    const int cellRight = getWidth() - GUIConstants::FRAME_MARGIN
+                        - GUIConstants::RAIL_W - GUIConstants::RAIL_GAP;
 
     return { cellLeft, 0, cellRight - cellLeft, getHeight() };
+}
+
+juce::Rectangle<int> OutFilterRow::railBounds() const
+{
+    // Control rail: right of the graph cell, FRAME_MARGIN from the window's
+    // right edge, full row height. Holds every hand control in reading
+    // order: delta pair, P/X pair, link (at the graph's centerline), the
+    // L/R–M/S button, and the Mix dial with its end labels.
+    return { getWidth() - GUIConstants::FRAME_MARGIN - GUIConstants::RAIL_W, 0,
+             GUIConstants::RAIL_W, getHeight() };
 }
 
 void OutFilterRow::resized()
 {
     const float kW = (float) getWidth() / 626.0f;
-    const int workareaH = getHeight();
 
-    // Link button: centred at LINK_CX * kW, vertically centred in the row.
-    {
-        const int lnkSz = GUIConstants::LINK_BTN_SIZE;
-        const int lx    = (int)(GUIConstants::LINK_CX * kW) - lnkSz / 2;
-        const int ly    = workareaH / 2 - lnkSz / 2;
-        linkBtn_.setBounds (lx, ly, lnkSz, lnkSz);
-    }
-
-    // Channel selector buttons (unlinked only): "Ch A" above the cell's vertical
-    // centerline, "Ch B" below, with a buffer that keeps the centerline open as
-    // a horizontal travel zone for the HP/LP thumb circle.
+    // Channel tab buttons (unlinked only): in the left gutter, Ch L centered
+    // in the upper half of the graph, Ch R in the lower half — each level
+    // with the middle of its channel's home territory.
     {
         auto cb = cellBounds();
-        const int marginL = 10;
-        const int btnW = (int)(60.0f * kW);
-        const int halfH = cb.getHeight() / 2;
-        const int centerBuffer = 6;
+        const int tabW = 44;
+        const int tabH = 28;
+        const int tx   = (cb.getX() - tabW) / 2;
 
         if (! linked_)
         {
             tabA_.setVisible (true);
             tabB_.setVisible (true);
-            tabA_.setBounds (cb.getX() + marginL, cb.getY() + 2,
-                             btnW, halfH - 2 - centerBuffer);
-            tabB_.setBounds (cb.getX() + marginL, cb.getY() + halfH + centerBuffer,
-                             btnW, halfH - 2 - centerBuffer);
+            tabA_.setBounds (tx, cb.getY() +     cb.getHeight() / 4 - tabH / 2, tabW, tabH);
+            tabB_.setBounds (tx, cb.getY() + 3 * cb.getHeight() / 4 - tabH / 2, tabW, tabH);
         }
         else
         {
@@ -358,26 +464,48 @@ void OutFilterRow::resized()
         }
     }
 
-    // Combined delta/polarity + EQ-mode buttons — 2 rows x 2 columns, sized to
-    // fit inside the LEFT graph margin (which equals the right "L" margin width).
-    // Shrunk ~50% from the old height/7 squares; the block is centred both ways
-    // inside that margin.
+    // Control rail — one centered column (issue #9), top to bottom:
+    //   Ch L delta, Ch L Pass/Bax, space, Link, Dial (centered on the
+    //   graph's flat-EQ line), L/R–M/S button, space, Ch R delta,
+    //   Ch R Pass/Bax (anchored to the bottom).
     {
-        const int margin = cellBounds().getX();         // = left margin width
-        const int gap    = juce::jmax (2, (int)(2.0f * kW));
-        int sz           = (margin - 3 * gap) / 2;       // two columns + edge padding
-        sz               = juce::jmin (sz, workareaH / 8);
-        sz               = juce::jmax (sz, 8);
+        const auto rail   = railBounds();
+        const int gap     = 6;
+        const int pad     = 16;                          // rail top/bottom inner padding
+        const int sz      = 44;                          // delta / P-X button size
+        const int cx      = rail.getCentreX();
+        const int bx      = cx - sz / 2;                 // single-column button x
 
-        const int blockW = 2 * sz + gap;
-        const int blockH = 2 * sz + gap;
-        const int bx     = (margin     - blockW) / 2;    // centre in the left margin
-        const int by0    = (workareaH  - blockH) / 2;
+        // Ch L block at the top.
+        const int yLDelta = rail.getY() + pad;
+        const int yLMode  = yLDelta + sz + gap;
+        deltaPolarityBtn_.setBounds (bx, yLDelta, sz, sz);
+        eqModeXBtnA_.setBounds      (bx, yLMode,  sz, sz);
 
-        deltaPolarityBtn_.setBounds  (bx,            by0,            sz, sz);
-        deltaPolarityBtn_B_.setBounds(bx + sz + gap, by0,            sz, sz);
-        eqModeXBtnA_.setBounds       (bx,            by0 + sz + gap, sz, sz);
-        eqModeXBtnB_.setBounds       (bx + sz + gap, by0 + sz + gap, sz, sz);
+        // Dial: centered on the rail's vertical middle — level with the
+        // graph's flat-EQ (0 dB) line. End labels directly beneath, then the
+        // L/R–M/S mode button.
+        const int knobD  = 2 * sz + gap;
+        const int labelH = 13;
+        const int knobY  = rail.getCentreY() - knobD / 2;
+        const int labelY = knobY + knobD;
+        mixKnob_.setBounds (cx - knobD / 2, knobY, knobD, knobD);
+        mixLeftLabel_ .setBounds (cx - knobD / 2, labelY, knobD / 2,         labelH);
+        mixRightLabel_.setBounds (cx,             labelY, knobD - knobD / 2, labelH);
+
+        const int msH = 28;
+        msModeBtn_.setBounds (cx - knobD / 2, labelY + labelH + gap, knobD, msH);
+
+        // Link: same width and height as the L/R–M/S button, sitting just
+        // above the dial — mirror of the mode button below it — with open
+        // space between it and the Ch L block.
+        linkBtn_.setBounds (cx - knobD / 2, knobY - gap - msH, knobD, msH);
+
+        // Ch R block anchored to the bottom: delta above Pass/Bax.
+        const int yRMode  = rail.getBottom() - pad - sz;
+        const int yRDelta = yRMode - gap - sz;
+        deltaPolarityBtn_B_.setBounds (bx, yRDelta, sz, sz);
+        eqModeXBtnB_.setBounds        (bx, yRMode,  sz, sz);
 
         deltaPolarityBtn_B_.setVisible (! linked_);
         eqModeXBtnB_.setVisible        (! linked_);
@@ -413,6 +541,23 @@ float OutFilterRow::xToFreq (int x, juce::Rectangle<int> cell) const
     const float xR = (float) cell.getRight() - kFreqEdgeInsetPx;
     const float t  = juce::jlimit (0.0f, 1.0f, ((float) x - xL) / (xR - xL));
     return std::pow (10.0f, lo + t * (hi - lo));
+}
+
+float OutFilterRow::xToFreqExtrapolated (int x, juce::Rectangle<int> cell) const
+{
+    // Response-curve drawing only. Same log mapping as xToFreq but WITHOUT the
+    // 0..1 clamp: the pixels inside the handle-protecting edge insets evaluate
+    // a little beyond 20 Hz / 20 kHz so the drawn roll-offs finish their
+    // trajectory at the cell border instead of flattening. High end capped
+    // below Nyquist of the display-math sample rate (48 kHz) where the biquad
+    // magnitude formula degenerates.
+    const float lo = std::log10 (OutputFilter::FREQ_MIN);
+    const float hi = std::log10 (OutputFilter::FREQ_MAX);
+    const float xL = (float) cell.getX()     + kFreqEdgeInsetPx;
+    const float xR = (float) cell.getRight() - kFreqEdgeInsetPx;
+    const float t  = ((float) x - xL) / (xR - xL);   // unclamped
+    const float f  = std::pow (10.0f, lo + t * (hi - lo));
+    return juce::jlimit (5.0f, 23500.0f, f);
 }
 
 float OutFilterRow::gainToY (float db, juce::Rectangle<int> cell) const
@@ -482,7 +627,7 @@ void OutFilterRow::paint (juce::Graphics& g)
         for (int t = 0; t < 2; ++t)
         {
             auto& r = (t == 0) ? tabARect : tabBRect;
-            const char* s = (t == 0) ? "A" : "B";
+            const juce::String s = channelModeLetter (msMode_, t);
             g.setColour (juce::Colours::black.withAlpha (0.6f));
             g.drawText (s, r.translated (1.0f, 1.0f).toNearestInt(),
                         juce::Justification::centred, false);
@@ -491,51 +636,22 @@ void OutFilterRow::paint (juce::Graphics& g)
         }
     }
 
+    // --- Control rail panel: filled zone with a faint border, same visual
+    //     family as the graph area, so the controls sit in a designed panel
+    //     rather than floating on the window background.
+    {
+        const auto rail = railBounds().toFloat();
+        g.setColour (juce::Colour (GC::ZONE_BG));
+        g.fillRoundedRectangle (rail, 6.0f);
+        g.setColour (juce::Colour (GC::BTN_BORDER).withAlpha (0.6f));
+        g.drawRoundedRectangle (rail.reduced (0.5f), 6.0f, 1.0f);
+    }
+
     // --- Unified filter cell.
     paintUnifiedFilterCell (g, cellBounds());
 
-    // --- Channel selector labels (unlinked only). Active = glowing FAFO_TEXT
-    //     gold; inactive = dim but readable. Click-catcher buttons (tabA_/tabB_)
-    //     are positioned over these in resized().
-    if (! linked_)
-    {
-        auto cell = cellBounds();
-        const auto font = getAveriaFont (GF::SUB_LABEL_SIZE);
-        const int marginL = 10;
-        const float fontSize = (float) GF::SUB_LABEL_SIZE;
-        const float xL = (float) (cell.getX() + marginL);
-        const float halfH = (float) cell.getHeight() * 0.5f;
-        // Each label sits at the vertical center of its half (upper / lower),
-        // leaving the centerline clear for the HP/LP thumb circle's travel zone.
-        const float yA = (float) cell.getY() + halfH * 0.5f + fontSize * 0.35f;
-        const float yB = (float) cell.getY() + halfH * 1.5f + fontSize * 0.35f;
-
-        const juce::Colour chALabelCol = juce::Colour (GC::TITLE_RHYTHM).brighter (0.15f);
-        const juce::Colour chBLabelCol = juce::Colour (GC::FAFO_TEXT);
-
-        auto drawCh = [&] (const juce::String& txt, float yBaseline, bool active, juce::Colour activeCol)
-        {
-            juce::GlyphArrangement ga;
-            ga.addLineOfText (font, txt, xL, yBaseline);
-            juce::Path path;
-            ga.createPath (path);
-            if (active)
-            {
-                juce::DropShadow ds (activeCol.withAlpha (0.85f),
-                                     6, juce::Point<int> (0, 0));
-                ds.drawForPath (g, path);
-                g.setColour (activeCol);
-            }
-            else
-            {
-                g.setColour (juce::Colour (GC::LABEL).withAlpha (0.55f));
-            }
-            g.fillPath (path);
-        };
-
-        drawCh ("Ch A", yA, activeChan_ == 0, chALabelCol);
-        drawCh ("Ch B", yB, activeChan_ == 1, chBLabelCol);
-    }
+    // Channel identity is shown by the gutter tab buttons (tabA_/tabB_,
+    // positioned in resized()) — no painted labels inside the cell.
 
     // --- Active outline (only when unlinked): single closed path in FAFO_TEXT gold.
     // GUI WIP: outline hidden in unlinked mode (matches linked view).
@@ -656,6 +772,67 @@ void OutFilterRow::paintUnifiedFilterCell (juce::Graphics& g, juce::Rectangle<in
     g.setColour (juce::Colour (GC::FAFO_TEXT).withAlpha (0.18f));
     g.fillRect (innerF.getX(), cy - 0.5f, innerF.getWidth(), 1.0f);
 
+    // --- Branding watermarks — drawn after the background/shading, before the
+    //     curves and handles, so they sit behind everything interactive.
+    if (showBranding_)
+    {
+        // "WayQ" wordmark, centred in the bottom-left quadrant. Same model as
+        // RhythmEcho's title: Amarna face, split colours ("Way" teal / "Q"
+        // gold), half-transparent.
+        const auto quadTL = juce::Rectangle<float> (innerF.getX(), cy,
+                                                    innerF.getWidth() * 0.5f,
+                                                    innerF.getHeight() * 0.5f);
+        float fontH = quadTL.getHeight() * 0.55f;
+        auto wmFont = getAmarnaFont (fontH);
+        juce::GlyphArrangement ga;
+        ga.addLineOfText (wmFont, "WayQ", 0.0f, 0.0f);
+        float fullW = ga.getBoundingBox (0, ga.getNumGlyphs(), false).getWidth();
+        const float maxW = quadTL.getWidth() * 0.7f;
+        if (fullW > maxW)
+        {
+            fontH *= maxW / fullW;
+            wmFont = getAmarnaFont (fontH);
+            ga.clear();
+            ga.addLineOfText (wmFont, "WayQ", 0.0f, 0.0f);
+            fullW = ga.getBoundingBox (0, ga.getNumGlyphs(), false).getWidth();
+        }
+        ga.clear();
+        ga.addLineOfText (wmFont, "WayQ",
+                          quadTL.getCentreX() - fullW * 0.5f,
+                          quadTL.getCentreY() + fontH * 0.35f);
+
+        juce::GlyphArrangement gaWay, gaQ;
+        for (int i = 0; i < ga.getNumGlyphs(); ++i)
+            (i < 3 ? gaWay : gaQ).addGlyph (ga.getGlyph (i));
+
+        g.setColour (juce::Colour (GC::TITLE_RHYTHM).withAlpha (kWordmarkAlpha));
+        gaWay.draw (g);
+        g.setColour (juce::Colour (GC::TITLE_ECHO).withAlpha (kWordmarkAlpha));
+        gaQ.draw (g);
+
+        // Way Music logo, centred in the top-right quadrant.
+        if (wayMusicLogo_.isValid())
+        {
+            const auto quadBR = juce::Rectangle<float> (innerF.getCentreX(), innerF.getY(),
+                                                        innerF.getWidth() * 0.5f,
+                                                        innerF.getHeight() * 0.5f)
+                                    .reduced (innerF.getWidth()  * 0.04f,
+                                              innerF.getHeight() * 0.06f);
+            g.setOpacity (kLogoAlpha);
+            g.drawImage (wayMusicLogo_, quadBR, juce::RectanglePlacement::centred);
+            g.setOpacity (1.0f);
+        }
+    }
+
+    // --- Live signal spectra — same layer as the watermarks: over the
+    //     shading, behind the curves and handles. Frequency axis shares the
+    //     graph's 20 Hz..20 kHz log mapping; the vertical axis is the
+    //     spectrum's own quiet-to-loud range across the full cell height.
+    if (showInSpec_ && inTap_ != nullptr)
+        paintSpectrum (g, innerF, r, *inTap_,  juce::Colour (kSpecInColour));
+    if (showOutSpec_ && outTap_ != nullptr)
+        paintSpectrum (g, innerF, r, *outTap_, juce::Colour (kSpecOutColour));
+
     // --- Inactive channel ---
     if (modeXInactive)
     {
@@ -742,7 +919,7 @@ void OutFilterRow::paintUnifiedFilterCell (juce::Graphics& g, juce::Rectangle<in
 
     // Decade markers along the bottom.
     {
-        const float labelHeight = (float) GF::SUB_LABEL_SIZE * 0.55f;
+        const float labelHeight = (float) GF::SUB_LABEL_SIZE;
         g.setColour (juce::Colour (GC::FRAC_TEXT).withAlpha (0.65f));
         g.setFont (getAveriaFont (labelHeight));
         for (float f : { 100.0f, 1000.0f, 10000.0f })
@@ -751,21 +928,21 @@ void OutFilterRow::paintUnifiedFilterCell (juce::Graphics& g, juce::Rectangle<in
             g.fillRect (fx, innerF.getBottom() - 5.0f, 1.0f, 5.0f);
             const juce::String s = (f >= 1000.0f) ? juce::String ((int)(f / 1000.0f)) + "k"
                                                   : juce::String ((int) f);
-            g.drawText (s, juce::Rectangle<float> (fx + 2.0f, innerF.getBottom() - 16.0f, 32.0f, 12.0f).toNearestInt(),
+            g.drawText (s, juce::Rectangle<float> (fx + 3.0f, innerF.getBottom() - 25.0f, 48.0f, 20.0f).toNearestInt(),
                         juce::Justification::left, false);
         }
     }
 
     // Gain ticks (-12 / -6 / +6 / +12) — tucked against the inner strip's right edge.
     {
-        const float labelHeight = (float) GF::SUB_LABEL_SIZE * 0.55f;
+        const float labelHeight = (float) GF::SUB_LABEL_SIZE;
         g.setColour (juce::Colour (GC::LABEL).withAlpha (0.65f));
         g.setFont (getAveriaFont (labelHeight));
         for (int db : { -12, -6, 6, 12 })
         {
             const float py = gainToY ((float) db, r);
             const juce::String s = (db > 0 ? juce::String ("+") : juce::String()) + juce::String (db);
-            g.drawText (s, juce::Rectangle<float> (innerF.getRight() - 24.0f, py - 5.0f, 22.0f, 11.0f).toNearestInt(),
+            g.drawText (s, juce::Rectangle<float> (innerF.getRight() - 44.0f, py - 9.0f, 40.0f, 18.0f).toNearestInt(),
                         juce::Justification::right, false);
         }
     }
@@ -774,6 +951,10 @@ void OutFilterRow::paintUnifiedFilterCell (juce::Graphics& g, juce::Rectangle<in
 
     // (Q-gesture hint chip removed — tooltips on the dots now carry the
     // discoverability cost; persistent chip was visual noise.)
+
+    // Hover readout — drawn last so it sits on top of everything else.
+    if (hoverReadoutVisible_)
+        paintHoverReadout (g, r);
 }
 
 float OutFilterRow::applyTiltSoftKnee (float rawGain)
@@ -850,7 +1031,7 @@ void OutFilterRow::paintQBracket (juce::Graphics& g, float anchorX, float anchor
 {
     const float tipX  = anchorX + (float)direction * armPx;
     const float alpha = isActive ? 0.75f : 0.35f;
-    const float lw    = isActive ? 3.0f : 2.0f;
+    const float lw    = isActive ? 5.0f : 3.0f;
 
     g.setColour (juce::Colour (GC::FAFO_TEXT).withAlpha (alpha));
 
@@ -858,7 +1039,9 @@ void OutFilterRow::paintQBracket (juce::Graphics& g, float anchorX, float anchor
     const float armX1 = (direction > 0) ? tipX    : anchorX;
     g.fillRect (armX0, anchorY - lw * 0.5f, armX1 - armX0, lw);
 
-    g.fillRect (tipX - lw * 0.5f, anchorY - kBracketCapH * 0.5f, lw, kBracketCapH);
+    // Tip handle — the sole Q grab point — drawn twice the arm thickness.
+    const float tipW = lw * 2.0f;
+    g.fillRect (tipX - tipW * 0.5f, anchorY - kBracketCapH * 0.5f, tipW, kBracketCapH);
 }
 
 // Total dB at frequency f, given current HP / LP / bell. Mirrors the audio
@@ -950,13 +1133,21 @@ void OutFilterRow::paintResponseCurve (juce::Graphics& g, juce::Rectangle<float>
     const int xR = rInt.getRight();
     for (int px = xL; px <= xR; ++px)
     {
-        const float f  = xToFreq (px, rInt);
+        // Extrapolated mapping: the edge-inset pixels evaluate a little beyond
+        // 20 Hz / 20 kHz instead of pinning to them, so the roll-offs finish
+        // their trajectory at the cell border instead of going flat. Capped
+        // below Nyquist where the response math degenerates.
+        const float f  = xToFreqExtrapolated (px, rInt);
         const float db = totalDb (f, hp, lp, bellF, bellG, bellQ, hpQ, lpQ);
-        const float py = juce::jlimit (rf.getY(), rf.getBottom(), gainToY (db, rInt));
+        // True (unclamped-to-cell) Y — out-of-range points leave the cell at
+        // their real slope; the clip below keeps the stroke inside.
+        const float py = gainToY (juce::jlimit (-kCurveDbCap, kCurveDbCap, db), rInt);
         if (! started) { curve.startNewSubPath ((float) px, py); started = true; }
         else            curve.lineTo            ((float) px, py);
     }
 
+    juce::Graphics::ScopedSaveState save (g);
+    g.reduceClipRegion (rInt);
     g.setColour (curveColour);
     g.strokePath (curve, juce::PathStrokeType (strokeWidth));
 }
@@ -1004,12 +1195,14 @@ void OutFilterRow::paintModeXResponseCurve (juce::Graphics& g, juce::Rectangle<f
     const auto rInt = rf.toNearestInt();
     for (int px = rInt.getX(); px <= rInt.getRight(); ++px)
     {
-        const float f  = xToFreq (px, rInt);
+        const float f  = xToFreqExtrapolated (px, rInt);
         const float db = totalDbModeX (f, bassTiltF, bassTiltG, bellF, bellG, bellQ, trebTiltF, trebTiltG);
-        const float py = juce::jlimit (rf.getY(), rf.getBottom(), gainToY (db, rInt));
+        const float py = gainToY (juce::jlimit (-kCurveDbCap, kCurveDbCap, db), rInt);
         if (! started) { curve.startNewSubPath ((float) px, py); started = true; }
         else            curve.lineTo            ((float) px, py);
     }
+    juce::Graphics::ScopedSaveState save (g);
+    g.reduceClipRegion (rInt);
     g.setColour (curveColour);
     g.strokePath (curve, juce::PathStrokeType (strokeWidth));
 }
@@ -1051,10 +1244,11 @@ OutFilterRow::DragMode OutFilterRow::hitZone (juce::Point<int> p, juce::Rectangl
         float bArmMin, bArmMax;
         bellArmLimits (xF, cell, bArmMin, bArmMax);
         const float bellArm = qToArmPx (bellQ, OutputFilter::MID_Q_MIN, OutputFilter::MID_Q_MAX, bArmMin, bArmMax);
+        // Only the two vertical tip handles grab; the bar between is inert.
         if (std::abs ((float)p.y - yG) <= kBracketHitH)
         {
-            if ((p.x >= (int)xF && p.x <= (int)(xF + bellArm)) ||
-                (p.x >= (int)(xF - bellArm) && p.x < (int)xF))
+            if (std::abs ((float) p.x - (xF + bellArm)) <= kBracketTipSlopPx ||
+                std::abs ((float) p.x - (xF - bellArm)) <= kBracketTipSlopPx)
                 return DragMode::BellQBracket;
         }
     }
@@ -1098,10 +1292,11 @@ OutFilterRow::DragMode OutFilterRow::hitZoneModeX (juce::Point<int> p, juce::Rec
         float bArmMin, bArmMax;
         bellArmLimits ((float) xF, cell, bArmMin, bArmMax);
         const float bellArm = qToArmPx (bellQ, OutputFilter::MID_Q_MIN, OutputFilter::MID_Q_MAX, bArmMin, bArmMax);
+        // Only the two vertical tip handles grab; the bar between is inert.
         if (std::abs ((float) p.y - (float) yG) <= kBracketHitH)
         {
-            if ((p.x >= xF && p.x <= (int)(xF + bellArm)) ||
-                (p.x >= (int)(xF - bellArm) && p.x < xF))
+            if (std::abs ((float) p.x - ((float) xF + bellArm)) <= kBracketTipSlopPx ||
+                std::abs ((float) p.x - ((float) xF - bellArm)) <= kBracketTipSlopPx)
                 return DragMode::BellQBracket;
         }
     }
@@ -1143,16 +1338,45 @@ void OutFilterRow::mouseDown (const juce::MouseEvent& e)
     auto cell = cellBounds();
     if (! cell.contains (e.getPosition())) { dragMode_ = DragMode::None; return; }
 
-    if (e.mods.isRightButtonDown())
+    // isPopupMenu covers right-click everywhere AND ctrl-click on macOS.
+    if (e.mods.isPopupMenu())
     {
+        // One merged menu, same scope as the copy commands: anywhere on the
+        // graph. Copy items on top; the four display choices are exclusive
+        // ticks by construction (only one in/out combination can be true).
+        const bool curIn  = showInSpec_;
+        const bool curOut = showOutSpec_;
+
+        const juce::String letA = channelModeLetter (msMode_, 0);
+        const juce::String letB = channelModeLetter (msMode_, 1);
+
         juce::PopupMenu m;
-        m.addItem (1, "Copy Ch A ==> Ch B");
-        m.addItem (2, "Copy Ch B ==> Ch A");
+        m.addItem (1, "Copy Ch " + letA + " ==> Ch " + letB);
+        m.addItem (2, "Copy Ch " + letB + " ==> Ch " + letA);
+        m.addSeparator();
+        m.addItem (3, "display input",  true, curIn  && ! curOut);
+        m.addItem (4, "display output", true, ! curIn && curOut);
+        m.addItem (5, "display both",   true, curIn  && curOut);
+        m.addItem (6, "display off",    true, ! curIn && ! curOut);
         m.showMenuAsync (juce::PopupMenu::Options(),
             [this] (int result)
             {
-                if (result == 1) copyChannelParams (0, 1);
-                else if (result == 2) copyChannelParams (1, 0);
+                if (result == 1) { copyChannelParams (0, 1); return; }
+                if (result == 2) { copyChannelParams (1, 0); return; }
+
+                bool wantIn = showInSpec_, wantOut = showOutSpec_;
+                switch (result)
+                {
+                    case 3: wantIn = true;  wantOut = false; break;
+                    case 4: wantIn = false; wantOut = true;  break;
+                    case 5: wantIn = true;  wantOut = true;  break;
+                    case 6: wantIn = false; wantOut = false; break;
+                    default: return;
+                }
+                // Hand the choice up rather than flipping showInSpec_ locally —
+                // the top-bar buttons + prefs stay the single source of truth.
+                if (onDisplayModeChosen)
+                    onDisplayModeChosen (wantIn, wantOut);
             });
         return;
     }
@@ -1353,6 +1577,38 @@ void OutFilterRow::mouseDoubleClick (const juce::MouseEvent& e)
 }
 
 // ---------------------------------------------------------------------------
+// Hover readout (issue #4) — freq/gain chip that tracks the cursor over
+// non-control graph area. Skips handle positions, since those already get
+// their own richer readout via getTooltip() below.
+// ---------------------------------------------------------------------------
+void OutFilterRow::mouseMove (const juce::MouseEvent& e)
+{
+    auto cell = cellBounds();
+    if (! cell.contains (e.getPosition()) || getTooltip().isNotEmpty())
+    {
+        if (hoverReadoutVisible_)
+        {
+            hoverReadoutVisible_ = false;
+            repaint();
+        }
+        return;
+    }
+
+    hoverFreqHz_         = xToFreq (e.x, cell);
+    hoverGainDb_         = yToGain (e.y, cell);
+    hoverPos_            = e.getPosition();
+    hoverReadoutVisible_ = true;
+    repaint();
+}
+
+void OutFilterRow::mouseExit (const juce::MouseEvent&)
+{
+    if (! hoverReadoutVisible_) return;
+    hoverReadoutVisible_ = false;
+    repaint();
+}
+
+// ---------------------------------------------------------------------------
 // Tooltips — position-aware. Hovering over HP/LP/bell-peak handles surfaces
 // their current values; anywhere else returns empty so no tooltip appears.
 // ---------------------------------------------------------------------------
@@ -1457,9 +1713,9 @@ juce::String OutFilterRow::getTooltip()
         const float bArm = qToArmPx (bellQ, OutputFilter::MID_Q_MIN, OutputFilter::MID_Q_MAX, bArmMin, bArmMax);
         if (std::abs (pos.y - yG) <= (int) kBracketHitH)
         {
-            if ((pos.x >= xF && pos.x <= xF + (int) bArm) ||
-                (pos.x >= xF - (int) bArm && pos.x < xF))
-                return "Bell Q: " + formatQ (bellQ) + " — drag to adjust resonance";
+            if (std::abs ((float) pos.x - ((float) xF + bArm)) <= kBracketTipSlopPx ||
+                std::abs ((float) pos.x - ((float) xF - bArm)) <= kBracketTipSlopPx)
+                return "Bell Q: " + formatQ (bellQ) + " — drag toward centre = narrower, away = wider";
         }
     }
 
@@ -1481,6 +1737,7 @@ void OutFilterRow::setLinked (bool linked)
 
     if (linked)
     {
+        preLinkChan_ = activeChan_;   // remembered for the unlink return trip
         stashB();
         mirrorAtoB();
         tabB_.setEnabled (false);
@@ -1494,9 +1751,13 @@ void OutFilterRow::setLinked (bool linked)
         tabB_.setEnabled (true);
         tabA_.setVisible (true);
         tabB_.setVisible (true);
+        // Return to the tab that was active when link was engaged; also
+        // reasserts exactly one lit tab.
+        selectChannel (preLinkChan_);
     }
     deltaPolarityBtn_B_.setVisible (! linked_);
     eqModeXBtnB_.setVisible        (! linked_);
+    updateDeltaTooltips();
 
     if (onLinkChanged) onLinkChanged (linked);
 
@@ -1584,12 +1845,161 @@ void OutFilterRow::resetSectionToDefaults()
     resetChannelDefaults (1);
 }
 
+// ---------------------------------------------------------------------------
+// Spectrum viewers + branding toggles
+// ---------------------------------------------------------------------------
+void OutFilterRow::setSpectrumTaps (SpectrumTap* input, SpectrumTap* output)
+{
+    inTap_  = input;
+    outTap_ = output;
+}
+
+void OutFilterRow::setBrandingVisible (bool on)
+{
+    if (showBranding_ == on) return;
+    showBranding_ = on;
+    repaint();
+}
+
+void OutFilterRow::setInputSpectrumVisible (bool on)
+{
+    showInSpec_ = on;
+    if (inTap_ != nullptr)
+    {
+        if (on) inTap_->reset();          // reset BEFORE enabling — no stale frame
+        inTap_->enabled.store (on);
+    }
+    updateSpectrumTimer();
+    repaint();
+}
+
+void OutFilterRow::setOutputSpectrumVisible (bool on)
+{
+    showOutSpec_ = on;
+    if (outTap_ != nullptr)
+    {
+        if (on) outTap_->reset();
+        outTap_->enabled.store (on);
+    }
+    updateSpectrumTimer();
+    repaint();
+}
+
+void OutFilterRow::updateSpectrumTimer()
+{
+    if (showInSpec_ || showOutSpec_)
+        startTimerHz (kSpecFps);
+    else
+        stopTimer();
+}
+
+void OutFilterRow::timerCallback()
+{
+    bool changed = false;
+    if (showInSpec_  && inTap_  != nullptr) changed = inTap_ ->update() || changed;
+    if (showOutSpec_ && outTap_ != nullptr) changed = outTap_->update() || changed;
+
+    if (changed)
+        repaint();
+}
+
+void OutFilterRow::paintSpectrum (juce::Graphics& g, juce::Rectangle<float> innerF,
+                                  juce::Rectangle<int> cell,
+                                  const SpectrumTap& tap, juce::Colour colour)
+{
+    const double sr = apvts_.processor.getSampleRate();
+    if (sr <= 0.0 || innerF.getWidth() < 4.0f)
+        return;
+
+    const float* db   = tap.data();
+    const float  yBot = innerF.getBottom();
+    const int    x0   = (int) innerF.getX();
+    const int    x1   = (int) innerF.getRight();
+
+    // Level line first; the fill shape closes down to the cell floor.
+    juce::Path line;
+    bool started = false;
+    for (int px = x0; px <= x1; px += kSpecPxStep)
+    {
+        const float hz   = xToFreq (px, cell);
+        const float binF = (float) (hz * (double) SpectrumTap::fftSize / sr);
+        const int   b0   = juce::jlimit (0, SpectrumTap::numBins - 1, (int) binF);
+        const int   b1   = juce::jmin (SpectrumTap::numBins - 1, b0 + 1);
+        const float frac = juce::jlimit (0.0f, 1.0f, binF - (float) b0);
+        const float d    = db[b0] + (db[b1] - db[b0]) * frac;
+
+        const float norm = juce::jlimit (0.0f, 1.0f,
+                                         (d - SpectrumTap::minDb) / (0.0f - SpectrumTap::minDb));
+        const float y = yBot - norm * innerF.getHeight();
+
+        if (! started) { line.startNewSubPath ((float) px, y); started = true; }
+        else             line.lineTo ((float) px, y);
+    }
+    if (! started) return;
+
+    juce::Path fill (line);
+    fill.lineTo ((float) x1, yBot);
+    fill.lineTo ((float) x0, yBot);
+    fill.closeSubPath();
+
+    g.setColour (colour.withAlpha (kSpecFillAlpha));
+    g.fillPath (fill);
+    g.setColour (colour.withAlpha (kSpecLineAlpha));
+    g.strokePath (line, juce::PathStrokeType (1.0f));
+}
+
+// Small chip near the cursor showing freq/gain over non-control graph area
+// (issue #4). Same palette as the native tooltip (WayQLookAndFeel::drawTooltip)
+// so it doesn't read as a new, unrelated UI element.
+void OutFilterRow::paintHoverReadout (juce::Graphics& g, juce::Rectangle<int> cell)
+{
+    const juce::String text = "Freq: " + formatFreq (hoverFreqHz_) + "    Gain: " + formatGain (hoverGainDb_);
+
+    const auto font = getAveriaFont (GF::SUB_LABEL_SIZE);
+    g.setFont (font);
+    const int textW = font.getStringWidth (text);
+    const int textH = (int) font.getHeight();
+
+    constexpr int kPadX      = 7;
+    constexpr int kPadY      = 3;
+    constexpr int kOffsetPx  = 14;   // keeps the chip from sitting under the cursor tip
+
+    const int w = textW + kPadX * 2;
+    const int h = textH + kPadY * 2;
+
+    int x = hoverPos_.x + kOffsetPx;
+    int y = hoverPos_.y + kOffsetPx;
+
+    // Clamp inside the cell so the chip can't run off the graph edge.
+    x = juce::jlimit (cell.getX(), juce::jmax (cell.getX(), cell.getRight()  - w), x);
+    y = juce::jlimit (cell.getY(), juce::jmax (cell.getY(), cell.getBottom() - h), y);
+
+    const juce::Rectangle<int> chip (x, y, w, h);
+    constexpr float cornerSize = 4.0f;
+
+    g.setColour (juce::Colour (GC::BTN_BG));
+    g.fillRoundedRectangle (chip.toFloat(), cornerSize);
+    g.setColour (juce::Colour (GC::BTN_BORDER));
+    g.drawRoundedRectangle (chip.toFloat().reduced (0.5f, 0.5f), cornerSize, 1.0f);
+
+    g.setColour (juce::Colour (GC::BTN_TEXT));
+    g.drawFittedText (text, chip.reduced (kPadX, kPadY), juce::Justification::centred, 1);
+}
+
 OutFilterRow::~OutFilterRow()
 {
+    // Editor closing — stop the taps so the audio thread does no capture work
+    // while no one is watching. The top panel re-enables them from saved
+    // prefs next time the window opens.
+    stopTimer();
+    if (inTap_  != nullptr) inTap_ ->enabled.store (false);
+    if (outTap_ != nullptr) outTap_->enabled.store (false);
+
     apvts_.removeParameterListener (deltaPid_[0], this);
     apvts_.removeParameterListener (deltaPid_[1], this);
     apvts_.removeParameterListener (eqModeXPid_[0], this);
     apvts_.removeParameterListener (eqModeXPid_[1], this);
+    apvts_.removeParameterListener ("msMode", this);
 
     for (int k = 0; k < NumKnobs; ++k)
     {
@@ -1598,7 +2008,7 @@ OutFilterRow::~OutFilterRow()
     }
 }
 
-void OutFilterRow::parameterChanged (const juce::String& parameterID, float /*newValue*/)
+void OutFilterRow::parameterChanged (const juce::String& parameterID, float newValue)
 {
     if (parameterID == deltaPid_[0] || parameterID == deltaPid_[1])
     {
@@ -1616,6 +2026,18 @@ void OutFilterRow::parameterChanged (const juce::String& parameterID, float /*ne
         {
             if (auto* self = safe.getComponent())
                 self->syncEqModeXButtonFromParam();
+        });
+    }
+    else if (parameterID == "msMode")
+    {
+        // May fire from the audio thread (host automation) — marshal to the
+        // message thread, guarded by a SafePointer, same pattern as above.
+        const bool on = newValue > 0.5f;
+        juce::Component::SafePointer<OutFilterRow> safe (this);
+        juce::MessageManager::callAsync ([safe, on]
+        {
+            if (auto* self = safe.getComponent())
+                self->onMsModeChanged (on);
         });
     }
     else
@@ -1650,6 +2072,26 @@ void OutFilterRow::syncDeltaButtonsFromParam()
     deltaPolarityBtn_B_.repaint();
 }
 
+void OutFilterRow::updateDeltaTooltips()
+{
+    // M/S mode: polarity is unavailable, the cycle is off <-> delta only.
+    const juce::String action = msMode_ ? juce::String ("delta monitor")
+                                        : juce::String ("delta monitor / polarity flip");
+    if (linked_)
+    {
+        // Linked = one control, both channels — no channel letters anywhere.
+        deltaPolarityBtn_.setTooltip ("click to cycle — " + action
+                                      + " (both channels). Double-click to reset.");
+    }
+    else
+    {
+        deltaPolarityBtn_.setTooltip   ("Ch " + channelModeLetter (msMode_, 0) + ": click to cycle — "
+                                        + action + ". Double-click to reset.");
+        deltaPolarityBtn_B_.setTooltip ("Ch " + channelModeLetter (msMode_, 1) + ": click to cycle — "
+                                        + action + ". Double-click to reset.");
+    }
+}
+
 void OutFilterRow::syncEqModeXButtonFromParam()
 {
     const bool modeXA = *apvts_.getRawParameterValue (eqModeXPid_[0]) > 0.5f;
@@ -1658,5 +2100,68 @@ void OutFilterRow::syncEqModeXButtonFromParam()
     eqModeXBtnB_.setToggleState (modeXB, juce::dontSendNotification);
     eqModeXBtnA_.setButtonText (modeXA ? "X" : "P");
     eqModeXBtnB_.setButtonText (modeXB ? "X" : "P");
+    repaint();
+}
+
+// Change A: M/S engage auto-unlinks the channels and grays the link button.
+// Change B: L/R <-> M/S caption swap for the channel tabs + their tooltips.
+// Message-thread only — parameterChanged() marshals here via callAsync.
+void OutFilterRow::onMsModeChanged (bool on)
+{
+    msMode_ = on;
+
+    if (on)
+    {
+        // Remember the link state so returning to L/R can restore it.
+        preMsLinked_ = linked_;
+
+        // Polarity is unavailable in M/S mode (on mid it inverts+swaps the
+        // channels; on side it just swaps L/R — nothing musically useful).
+        // Clear any inverted channel; the click cycle also skips it while on.
+        for (int ch = 0; ch < 2; ++ch)
+            if ((int) *apvts_.getRawParameterValue (deltaPid_[ch]) == 2)
+                if (auto* p = apvts_.getParameter (deltaPid_[ch]))
+                    p->setValueNotifyingHost (p->convertTo0to1 (0.0f));
+
+        // Unlink through the link button's own click path — same as a
+        // physical click — so setLinked(false) runs its full stash/restore
+        // routine instead of a shortcut. setToggleState() only fires the
+        // click while the button is still enabled, so this must happen
+        // before the setEnabled(false) below.
+        if (linked_)
+            linkBtn_.setToggleState (false, juce::sendNotification);
+
+        linkBtn_.setEnabled (false);
+        linkBtn_.setAlpha (0.4f);
+    }
+    else
+    {
+        linkBtn_.setEnabled (true);
+        linkBtn_.setAlpha (1.0f);
+
+        // Restore whatever the link state was before M/S engaged — through
+        // the button path, same as a physical click.
+        if (preMsLinked_ && ! linked_)
+            linkBtn_.setToggleState (true, juce::sendNotification);
+    }
+
+    const juce::String letA = channelModeLetter (msMode_, 0);
+    const juce::String letB = channelModeLetter (msMode_, 1);
+
+    tabA_.setButtonText (letA);
+    tabB_.setButtonText (letB);
+    tabA_.setTooltip ("Channel " + letA + ". Double-click to reset " + letA + "'s filter to defaults.");
+    tabB_.setTooltip ("Channel " + letB + ". Double-click to reset " + letB + "'s filter to defaults.");
+    updateDeltaTooltips();
+
+    // Mode button caption/state, knob end labels, and the knob's double-click
+    // default all follow the mode (no parameter writes here — preset loads
+    // keep their saved mix value).
+    msModeBtn_.setToggleState (on, juce::dontSendNotification);
+    msModeBtn_.setButtonText (on ? "M/S" : "L/R");
+    mixLeftLabel_ .setText (on ? "Mono"  : "Dry", juce::dontSendNotification);
+    mixRightLabel_.setText (on ? "Sides" : "Wet", juce::dontSendNotification);
+    mixKnob_.setDefaultValue (on ? 0.5 : 1.0);
+
     repaint();
 }

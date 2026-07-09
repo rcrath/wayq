@@ -1,5 +1,21 @@
 # WayQ revision history
 
+## 1.0.0 (2026-07-08)
+
+Since v0.1.1-alpha:
+
+- **Mid/side mode** (#5): M/S encode/decode wraps the per-channel EQ inside the stereo layer — channel A EQs the mid, channel B the side; decode restores L/R after. New bool parameter (saves with presets, unlike bypass); polarity state is cleared and unavailable while in M/S. Channel tabs, tooltips, and copy-menu items relabel L/R ↔ M/S live.
+- **Mix parameter** (#5): one dial, mode-dependent meaning — L/R: dry/EQ'd blend; M/S: mid/side balance (0 = mono mid, 100% = sides only). Level compensation keeps the travel flat. Mode-button clicks load that mode's default (L/R 100%, M/S 50%); preset loads and automation leave it alone.
+- **Spectrum viewers** (#7): input/output taps around the DSP call feed FFT overlays behind the curve; top-bar toggles plus a right-click display menu (input/output/both/off, exclusive ticks) merged with the channel-copy menu.
+- **Hover readout** (#4): freq/gain chip over non-control graph area, self-expiring, reusing the spectrum timer.
+- **EQ curve edge artifacts** (#6, shared with RhythmEcho RE#126): unclamped frequency extrapolation for the curve only, dB capped at ±60 and clipped via the cell rect — curve reaches the display edges.
+- **Delta/invert cycle** (#3): single click now cycles 0→1→2→0; double-click still resets.
+- **Resizable GUI** (#8): fixed design-size layout scaled as one vector transform; corner-drag with locked aspect, size persisted in app prefs.
+- **Layout rebuild** (#9): uniform 58px frame; graph cell ~2:1; right control rail (single centered column: L delta, L Pass/Bax, Link, dial, L/R–M/S, R delta, R Pass/Bax); channel tabs as real buttons in the left gutter (teal A / amber B active states); axis labels enlarged; link button full-width "Link".
+- **Link-state fixes**: unlink returns to the tab active at link time; tab lit-state owned solely by the channel-switch path; rebuilt editors in M/S no longer restore a phantom "linked" state on return to L/R.
+- **Branding**: WayQ wordmark (Amarna, bundled) and Way Music logo watermarks behind the curves, top-bar toggle; hidden value-bridge sliders no longer paint (stray notch at top center).
+- **Version**: 1.0.0 in CMakeLists; v1.0.0 in PluginProcessor.h.
+
 ## 0.1.1-alpha (2026-06-25)
 
 First alpha to actually publish. No audio or plugin changes since the 0.1.0-alpha build — re-cut to get a clean release all the way through CI.

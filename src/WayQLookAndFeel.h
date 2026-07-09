@@ -9,6 +9,12 @@ class WayQLookAndFeel : public juce::LookAndFeel_V4
 public:
     WayQLookAndFeel()
     {
+        // Tooltips follow the top-bar button style sheet — without these the
+        // V4 defaults leak through as flat gray, off-palette.
+        setColour (juce::TooltipWindow::backgroundColourId, juce::Colour (GC::BTN_BG));
+        setColour (juce::TooltipWindow::outlineColourId,    juce::Colour (GC::BTN_BORDER));
+        setColour (juce::TooltipWindow::textColourId,       juce::Colour (GC::BTN_TEXT));
+
         // Load Averia as the default sans-serif for ALL text
         averia_ = juce::Typeface::createSystemTypefaceFor (
             BinaryData::AveriaGruesaLibreRegular_ttf,
@@ -19,6 +25,12 @@ public:
         barlow_ = juce::Typeface::createSystemTypefaceFor (
             BinaryData::BarlowCondensedRegular_ttf,
             BinaryData::BarlowCondensedRegular_ttfSize);
+
+        // Pre-load Amarna for the "WayQ" wordmark (same face as the
+        // "RhythmEcho" wordmark in RhythmEcho).
+        amarna_ = juce::Typeface::createSystemTypefaceFor (
+            BinaryData::AmarnaRegular_ttf,
+            BinaryData::AmarnaRegular_ttfSize);
 
         // Pre-load GNU Unifont — full BMP coverage, used for glyphs
         // (e.g. U+23FB power symbol) that Averia/Barlow don't include.
@@ -38,6 +50,7 @@ public:
 
     juce::Typeface::Ptr getBarlowTypeface()  const { return barlow_; }
     juce::Typeface::Ptr getAveriaTypeface()  const { return averia_; }
+    juce::Typeface::Ptr getAmarnaTypeface()  const { return amarna_; }
     juce::Typeface::Ptr getUnifontTypeface() const { return unifont_; }
 
     juce::Typeface::Ptr getTypefaceForFont (const juce::Font& font) override
@@ -45,6 +58,7 @@ public:
         auto name = font.getTypefaceName();
         if (barlow_  != nullptr && name == barlow_ ->getName()) return barlow_;
         if (unifont_ != nullptr && name == unifont_->getName()) return unifont_;
+        if (amarna_  != nullptr && name == amarna_ ->getName()) return amarna_;
         if (averia_  != nullptr && name == averia_ ->getName()) return averia_;
         // Unknown name — defer to base class instead of silently substituting
         // Averia (which has no extended-character coverage and would force a
@@ -116,6 +130,53 @@ public:
         ).constrainedWithin (parentArea);
     }
 
+    // Rotary knob (the Mix knob): background arc, filled value arc, pointer,
+    // and a fixed centre tick at noon — the halfway detent in both modes.
+    void drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height,
+                           float sliderPos, float rotaryStartAngle, float rotaryEndAngle,
+                           juce::Slider& slider) override
+    {
+        const auto  bounds = juce::Rectangle<int> (x, y, width, height).toFloat().reduced (4.0f);
+        const auto  centre = bounds.getCentre();
+        const float radius = juce::jmin (bounds.getWidth(), bounds.getHeight()) * 0.5f;
+        const float angle  = rotaryStartAngle + sliderPos * (rotaryEndAngle - rotaryStartAngle);
+        const float arcTh  = juce::jmax (3.0f, radius * 0.16f);
+        const float arcR   = radius - arcTh * 0.5f;
+
+        juce::Path bg;
+        bg.addCentredArc (centre.x, centre.y, arcR, arcR, 0.0f,
+                          rotaryStartAngle, rotaryEndAngle, true);
+        g.setColour (slider.findColour (juce::Slider::backgroundColourId));
+        g.strokePath (bg, juce::PathStrokeType (arcTh, juce::PathStrokeType::curved,
+                                                juce::PathStrokeType::rounded));
+
+        juce::Path val;
+        val.addCentredArc (centre.x, centre.y, arcR, arcR, 0.0f,
+                           rotaryStartAngle, angle, true);
+        g.setColour (slider.findColour (juce::Slider::trackColourId));
+        g.strokePath (val, juce::PathStrokeType (arcTh, juce::PathStrokeType::curved,
+                                                 juce::PathStrokeType::rounded));
+
+        // Centre tick at noon (the rotary range is symmetric, so the midpoint
+        // of the sweep is straight up).
+        const float noon = (rotaryStartAngle + rotaryEndAngle) * 0.5f;
+        const auto  tickAt = [&] (float r) {
+            return juce::Point<float> (centre.x + r * std::sin (noon),
+                                       centre.y - r * std::cos (noon));
+        };
+        g.setColour (juce::Colour (GUIConstants::Color::SLIDER_NOTCH));
+        g.drawLine ({ tickAt (arcR - arcTh), tickAt (arcR + arcTh * 0.5f) }, 2.0f);
+
+        // Pointer from just inside the arc toward the centre.
+        g.setColour (slider.findColour (juce::Slider::thumbColourId));
+        juce::Path ptr;
+        const float ptrTh = juce::jmax (2.5f, radius * 0.10f);
+        ptr.addRoundedRectangle (-ptrTh * 0.5f, -(arcR - arcTh * 0.5f),
+                                 ptrTh, (arcR - arcTh * 0.5f) * 0.65f, ptrTh * 0.5f);
+        g.fillPath (ptr, juce::AffineTransform::rotation (angle)
+                             .translated (centre.x, centre.y));
+    }
+
     void drawLinearSlider (juce::Graphics& g,
                            int x, int y, int width, int height,
                            float sliderPos, float /*minPos*/, float /*maxPos*/,
@@ -155,6 +216,7 @@ public:
 private:
     juce::Typeface::Ptr averia_;
     juce::Typeface::Ptr barlow_;
+    juce::Typeface::Ptr amarna_;
     juce::Typeface::Ptr unifont_;
     float unifontDeltaW_    = 0.0f;
     float unifontPolarityW_ = 0.0f;
@@ -186,6 +248,17 @@ inline void applyLinkButtonStyle (juce::TextButton& b)
     b.setColour (juce::TextButton::buttonOnColourId, juce::Colour (GC::LINK_ACTIVE));
     b.setColour (juce::TextButton::textColourOffId,  juce::Colour (GC::LINK_TEXT));
     b.setColour (juce::TextButton::textColourOnId,   juce::Colour (GC::LINK_BG));
+}
+
+// Free helper: returns a Font bound to Amarna — the "WayQ" wordmark face.
+inline juce::Font getAmarnaFont (float height)
+{
+    if (auto* lnf = dynamic_cast<WayQLookAndFeel*> (&juce::LookAndFeel::getDefaultLookAndFeel()))
+    {
+        if (auto tf = lnf->getAmarnaTypeface())
+            return juce::Font (juce::FontOptions (tf).withHeight (height));
+    }
+    return juce::Font (juce::FontOptions().withHeight (height));
 }
 
 // Free helper: returns a Font bound to GNU Unifont. Covers the full BMP

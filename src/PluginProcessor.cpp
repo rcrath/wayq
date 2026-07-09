@@ -103,6 +103,17 @@ juce::AudioProcessorValueTreeState::ParameterLayout WayQAudioProcessor::createPa
     // snapshots and sticky across preset loads (mirrors rhythmecho).
     params.push_back (std::make_unique<AudioParameterBool> (PID_BYPASS, "Bypass", false));
 
+    // M/S mode — false = normal stereo (Ch A = L, Ch B = R), true = Mid/Side
+    // (Ch A = Mid, Ch B = Side). Saves with presets, unlike bypass.
+    params.push_back (std::make_unique<AudioParameterBool> (PID_MS_MODE, "M/S Mode", false));
+
+    // Mix — see PID_MIX comment in PluginProcessor.h. Saves with presets,
+    // unlike bypass. Factory default 1.0 (plugin opens in L/R mode, fully
+    // EQ'd); toggling the footer mode button sets the mode's own default
+    // (L/R = 100%, M/S = 50%).
+    params.push_back (std::make_unique<AudioParameterFloat> (
+        PID_MIX, "Mix", NormalisableRange<float> (0.0f, 1.0f), 1.0f));
+
     return { params.begin(), params.end() };
 }
 
@@ -130,13 +141,21 @@ void WayQAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
 {
     juce::ScopedNoDenormals noDenormals;
 
+    inputTap.push (buffer);
+
     // Full bypass — main input is already in the buffer; returning without
     // modifying leaves it intact so the host reads input as output (dry).
+    // Bypassed, the output IS the input, so the output tap sees it too.
     if (auto* b = apvts.getRawParameterValue (PID_BYPASS))
         if (b->load() > 0.5f)
+        {
+            outputTap.push (buffer);
             return;
+        }
 
     io_.processBlock (buffer, apvts);
+
+    outputTap.push (buffer);
 }
 
 juce::AudioProcessorEditor* WayQAudioProcessor::createEditor()

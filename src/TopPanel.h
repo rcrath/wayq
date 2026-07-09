@@ -56,10 +56,40 @@ public:
                                  shouldDrawButtonAsHighlighted,
                                  shouldDrawButtonAsDown);
 
-        g.setColour (findColour (getToggleState() ? textColourOnId : textColourOffId));
+        const auto colour = findColour (getToggleState() ? textColourOnId : textColourOffId);
+        g.setColour (colour);
         const float glyphH = (float) juce::jmin (getWidth(), getHeight()) * 0.75f;
-        g.setFont (getUnifontFont (glyphH));
-        g.drawText (getButtonText(), getLocalBounds(), juce::Justification::centred, false);
+        auto font = getUnifontFont (glyphH);
+        g.setFont (font);
+
+        // Some Windows setups silently render a zero-width/zero-height glyph
+        // for U+23FB even though the Unifont typeface loaded. Measure before
+        // trusting it, so the button is never left blank.
+        juce::GlyphArrangement ga;
+        ga.addLineOfText (font, getButtonText(), 0.0f, 0.0f);
+        const auto glyphBounds = ga.getBoundingBox (0, -1, true);
+
+        if (glyphBounds.getWidth() > 0.5f && glyphBounds.getHeight() > 0.5f)
+        {
+            g.drawText (getButtonText(), getLocalBounds(), juce::Justification::centred, false);
+            return;
+        }
+
+        // Vector fallback — hand-drawn IEC power symbol (circle with a gap at
+        // the top, vertical stroke through the gap), sized ~65% of the button.
+        const auto bounds = getLocalBounds().toFloat();
+        const float d = juce::jmin (bounds.getWidth(), bounds.getHeight()) * 0.65f;
+        const auto centre = bounds.getCentre();
+        const float strokeW = juce::jmax (1.5f, d * 0.12f);
+
+        const float gapHalf = 0.45f;   // radians either side of straight up
+        juce::Path arc;
+        arc.addCentredArc (centre.x, centre.y, d * 0.5f, d * 0.5f, 0.0f,
+                           gapHalf, juce::MathConstants<float>::twoPi - gapHalf, true);
+        g.strokePath (arc, juce::PathStrokeType (strokeW, juce::PathStrokeType::curved,
+                                                 juce::PathStrokeType::rounded));
+
+        g.drawLine (centre.x, centre.y - d * 0.58f, centre.x, centre.y - d * 0.05f, strokeW);
     }
 };
 
@@ -74,18 +104,23 @@ public:
     {
         styleToggleButton (prevBtn_,      "<");
         styleToggleButton (nextBtn_,      ">");
-        // Three-bar hamburger glyph (U+2630).
+        // Three-bar hamburger glyph (U+2630) — needs Unifont, outside Averia.
         styleToggleButton (hamburgerBtn_, juce::String::fromUTF8 ("\xe2\x98\xb0"));
+        hamburgerBtn_.setComponentID ("unifont");
 
         styleToggleButton (presetMgmtBtn_, juce::String::fromUTF8 ("\xf0\x9f\x93\x9a"));
         presetMgmtBtn_.setTooltip ("preset management");
         presetMgmtBtn_.onClick = [this] { showPresetMgmtMenu(); };
 
+        // Undo glyph (U+21A9) — needs Unifont, outside Averia.
         styleToggleButton (undoBtn_, juce::String::fromUTF8 ("\xe2\x86\xa9"));
+        undoBtn_.setComponentID ("unifont");
         undoBtn_.setTooltip ("Undo, CTRL-Z");
         undoBtn_.onClick = [this] { proc_.undo(); };
 
+        // Redo glyph (U+21AA) — needs Unifont, outside Averia.
         styleToggleButton (redoBtn_, juce::String::fromUTF8 ("\xe2\x86\xaa"));
+        redoBtn_.setComponentID ("unifont");
         redoBtn_.setTooltip ("Redo, CTRL-Y");
         redoBtn_.onClick = [this] { proc_.redo(); };
 
@@ -139,6 +174,22 @@ public:
             getAppPrefs().saveIfNeeded();
         };
         addAndMakeVisible (perfModeBtn_);
+
+        // View toggle — branding watermark in the graph. UI-only, remembered
+        // across sessions like performance mode. The editor wires the
+        // callback to the graph.
+        styleToggleButton (brandingBtn_, "L");
+        brandingBtn_.setClickingTogglesState (true);
+        brandingBtn_.setToggleState (getAppPrefs().getBoolValue ("optShowBranding", true),
+                                     juce::dontSendNotification);
+        brandingBtn_.setTooltip ("logo on/off");
+        brandingBtn_.onClick = [this]
+        {
+            const bool on = brandingBtn_.getToggleState();
+            getAppPrefs().setValue ("optShowBranding", on);
+            getAppPrefs().saveIfNeeded();
+            if (onBrandingToggled) onBrandingToggled (on);
+        };
 
         prevBtn_.onClick      = [this] { stepSlot (-1); };
         nextBtn_.onClick      = [this] { stepSlot (+1); };
@@ -212,11 +263,17 @@ public:
         const int midY  = full.getCentreY();
         auto b = full.withSizeKeepingCentre (full.getWidth(), rowH);
 
+        // Align the outermost items with the content frame below: the graph
+        // cell's left edge and the control rail's right edge both sit
+        // FRAME_MARGIN in from the window sides.
+        const int cellLeft   = GUIConstants::FRAME_MARGIN;
+        const int cellRight  = getWidth() - GUIConstants::FRAME_MARGIN;
+
         const int workAreaRightX = (int)(getWidth() * 0.45f);
 
-        // Left cluster — prev and next at far left
-        prevBtn_.setBounds (full.getX(),            midY - btnW / 2, btnW, btnW);
-        nextBtn_.setBounds (full.getX() + btnW + 1, midY - btnW / 2, btnW, btnW);
+        // Left cluster — prev and next start at the graph's left edge
+        prevBtn_.setBounds (cellLeft,            midY - btnW / 2, btnW, btnW);
+        nextBtn_.setBounds (cellLeft + btnW + 1, midY - btnW / 2, btnW, btnW);
 
         // presetMgmt right-anchored at workAreaRightX
         const int mgmtLeft = workAreaRightX - 3 * btnW - 2 * gap;
@@ -230,16 +287,23 @@ public:
         undoBtn_.setBounds (undoLeft, midY - btnW / 2, btnW, btnW);
         redoBtn_.setBounds (redoLeft, midY - btnW / 2, btnW, btnW);
 
+        // View-toggle cluster (branding) — right of redo, separated by a
+        // wider gap so it reads as its own group.
+        {
+            const int vx = redoLeft + btnW + gap * 4;
+            brandingBtn_.setBounds (vx, midY - btnW / 2, btnW, btnW);
+        }
+
         // slotsCombo_ fills the gap between next and presetMgmt
         {
-            const int comboLeft  = full.getX() + btnW + 1 + btnW + gap;
+            const int comboLeft  = cellLeft + btnW + 1 + btnW + gap;
             const int comboRight = mgmtLeft - gap;
             const int newComboW  = juce::jmax (120, comboRight - comboLeft);
             slotsCombo_.setBounds (comboLeft, b.getY(), newComboW, b.getHeight());
         }
 
-        // Right cluster — tooltips, bypass, hamburger
-        const int hamLeft = full.getRight() - btnW;
+        // Right cluster — tooltips, bypass, hamburger end at the graph's right edge
+        const int hamLeft = cellRight - btnW;
         const int bypLeft = hamLeft - gap - btnW;
         const int tipLeft = bypLeft - gap - btnW;
 
@@ -817,7 +881,8 @@ public:
     WayQAudioProcessor& proc_;
 
     juce::TextButton  prevBtn_, nextBtn_, hamburgerBtn_, presetMgmtBtn_, tooltipsBtn_,
-                      undoBtn_, redoBtn_, perfModeBtn_;
+                      undoBtn_, redoBtn_, perfModeBtn_,
+                      brandingBtn_;
     UnifontTextButton bypassBtn_;    // power glyph U+23FB needs Unifont
     juce::ComboBox    slotsCombo_;
 
@@ -825,6 +890,11 @@ public:
     std::function<void(bool)> onTooltipsToggled;
     std::function<void()>     onRefreshControls;
     std::function<void()>     onStateChanged;
+
+    // View toggle — editor wires this to the graph, and reads the initial
+    // (pref-restored) state at construction time via the getter.
+    std::function<void(bool)> onBrandingToggled;
+    bool getBrandingOn()       const { return brandingBtn_.getToggleState(); }
 
 private:
 

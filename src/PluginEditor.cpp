@@ -1,6 +1,7 @@
 #include "PluginEditor.h"
 #include "GUIConstants.h"
 #include "WayQLookAndFeel.h"
+#include "AppPrefs.h"
 
 WayQAudioProcessorEditor::WayQAudioProcessorEditor (WayQAudioProcessor& p)
     : juce::AudioProcessorEditor (p),
@@ -24,8 +25,11 @@ WayQAudioProcessorEditor::WayQAudioProcessorEditor (WayQAudioProcessor& p)
     juce::LookAndFeel::setDefaultLookAndFeel (&lnf_);
     setLookAndFeel (&lnf_);
 
-    addAndMakeVisible (topPanel_);
-    addAndMakeVisible (outFilterRow_);
+    // All panels are children of content_, which stays at the fixed design
+    // size; the window scales it as one vector transform (see resized()).
+    addAndMakeVisible (content_);
+    content_.addAndMakeVisible (topPanel_);
+    content_.addAndMakeVisible (outFilterRow_);
 
     // Top panel toggles tooltips on/off by driving the shared tooltip window's
     // appear delay (700 ms on; effectively never off).
@@ -38,15 +42,63 @@ WayQAudioProcessorEditor::WayQAudioProcessorEditor (WayQAudioProcessor& p)
     topPanel_.onStateChanged    = [this] { outFilterRow_.repaint(); };
     topPanel_.onRefreshControls = [this] { outFilterRow_.repaint(); };
 
-    // Vertical stack: [top margin] -> [top panel] -> [graph] -> [bottom margin].
-    // The top/bottom margins are empty and about half the width of the right "L"
-    // graph margin. Size the window to fit graph ≈ the old single-row height.
-    const float kW       = GUIConstants::DEFAULT_W / 626.0f;
-    const int   lMargin  = GUIConstants::DEFAULT_W - (int)(GUIConstants::WORKAREA_END * kW);
-    const int   marginV  = lMargin / 2;
-    const int   barH     = 38;
-    const int   graphH   = GUIConstants::DEFAULT_H / 2;
-    setSize (GUIConstants::DEFAULT_W, marginV * 2 + barH + graphH);
+    // View toggles: branding watermarks + input/output spectrum viewers.
+    // Taps live on the processor; hand the graph its pointers, wire the
+    // buttons through, then apply the pref-restored states once so the graph
+    // matches the buttons on open (button callbacks only fire on clicks).
+    outFilterRow_.setSpectrumTaps (&p.inputTap, &p.outputTap);
+    topPanel_.onBrandingToggled = [this] (bool on) { outFilterRow_.setBrandingVisible (on); };
+    outFilterRow_.setBrandingVisible       (topPanel_.getBrandingOn());
+    outFilterRow_.setInputSpectrumVisible  (getAppPrefs().getBoolValue ("optShowInSpec",  true));
+    outFilterRow_.setOutputSpectrumVisible (getAppPrefs().getBoolValue ("optShowOutSpec", true));
+
+    // Graph right-click display menu — self-contained: writes the prefs and
+    // drives the graph directly (no top-bar buttons for this anymore).
+    outFilterRow_.onDisplayModeChosen = [this] (bool wantIn, bool wantOut)
+    {
+        getAppPrefs().setValue ("optShowInSpec",  wantIn);
+        getAppPrefs().setValue ("optShowOutSpec", wantOut);
+        getAppPrefs().saveIfNeeded();
+        outFilterRow_.setInputSpectrumVisible  (wantIn);
+        outFilterRow_.setOutputSpectrumVisible (wantOut);
+    };
+
+    // Vertical stack: [gap] -> [top panel] -> [graph row] -> [frame]. The
+    // working area (graph row) is inset FRAME_MARGIN from every window edge;
+    // on top that inset is spent as gap + top-panel strip. The graph row
+    // holds the graph cell on the left and the control rail on the right
+    // (see OutFilterRow::cellBounds / railBounds). This is the fixed DESIGN
+    // size; the window itself may open at a different (remembered) size and
+    // scales the content to fit.
+    const int   barH     = GUIConstants::BAR_H;
+    const int   topGap   = GUIConstants::FRAME_MARGIN - barH;
+    const int   graphH   = GUIConstants::GRAPH_H;
+    logicalW_ = GUIConstants::WAYQ_W;
+    logicalH_ = GUIConstants::FRAME_MARGIN * 2 + graphH;
+
+    // Lay the panels out ONCE at the design size — this never changes again.
+    content_.setBounds (0, 0, logicalW_, logicalH_);
+    {
+        auto area = content_.getLocalBounds();
+        area.removeFromTop (topGap);
+        topPanel_.setBounds (area.removeFromTop (barH));
+        area.removeFromBottom (GUIConstants::FRAME_MARGIN);
+        outFilterRow_.setBounds (area);
+    }
+
+    // Resizable vector GUI (issue #8): corner-drag, proportions locked,
+    // 75%..200% of the design size, chosen size remembered across sessions.
+    setResizable (true, true);
+    if (auto* c = getConstrainer())
+    {
+        c->setFixedAspectRatio ((double) logicalW_ / (double) logicalH_);
+        c->setSizeLimits (logicalW_ * 3 / 4, logicalH_ * 3 / 4,
+                          logicalW_ * 2,     logicalH_ * 2);
+    }
+    const float savedScale = juce::jlimit (0.75f, 2.0f,
+        (float) getAppPrefs().getDoubleValue ("uiScale", 1.0));
+    setSize ((int) std::round (logicalW_ * savedScale),
+             (int) std::round (logicalH_ * savedScale));
 }
 
 WayQAudioProcessorEditor::~WayQAudioProcessorEditor()
@@ -66,17 +118,17 @@ void WayQAudioProcessorEditor::paint (juce::Graphics& g)
 
 void WayQAudioProcessorEditor::resized()
 {
-    auto area = getLocalBounds();
+    if (logicalW_ == 0)
+        return;   // constructor hasn't finished the design-size layout yet
 
-    const float kW      = getWidth() / 626.0f;
-    const float sfY     = getHeight() / (float) GUIConstants::DEFAULT_H;
-    // Right "L" graph margin width — the empty top/bottom margins are half of it.
-    const int   lMargin = getWidth() - (int)(GUIConstants::WORKAREA_END * kW);
-    const int   marginV = lMargin / 2;
-    const int   barH    = juce::jmax (32, (int)(38.0f * sfY));   // rhythmecho row height
+    // The panels never re-lay-out: the whole content scales as one vector
+    // transform, so shapes, text, and mouse targets track the window size
+    // exactly. Aspect ratio is locked by the constrainer, so width alone
+    // determines the scale.
+    const float scale = (float) getWidth() / (float) logicalW_;
+    content_.setTransform (juce::AffineTransform::scale (scale));
 
-    area.removeFromTop (marginV);                       // empty top margin
-    topPanel_.setBounds (area.removeFromTop (barH));
-    area.removeFromBottom (marginV);                    // empty bottom margin
-    outFilterRow_.setBounds (area);                     // graph fills the rest
+    // Remember the chosen size across sessions (UI-only, not preset state).
+    getAppPrefs().setValue ("uiScale", (double) scale);
+    getAppPrefs().saveIfNeeded();
 }

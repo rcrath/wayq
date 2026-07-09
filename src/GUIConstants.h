@@ -33,6 +33,18 @@ namespace GUIConstants
     constexpr float SANE_H_FRAC       = 0.50f;   // Sane controls region
     constexpr float FAFO_H_FRAC       = 0.44f;   // FAFO expansion region
 
+    //==========================================================================
+    // WAYQ EDITOR FRAME — uniform margin, graph cell left, control rail right
+    //==========================================================================
+    constexpr int WAYQ_W       = 1220;   // editor design width
+    constexpr int GRAPH_H      = 520;    // graph row height at design size
+    constexpr int BAR_H        = 38;     // top panel strip height
+    constexpr int FRAME_MARGIN = 58;     // uniform inset from window edge to the working
+                                         // area on all sides — equals the top-of-window
+                                         // to top-of-graph distance (20 + BAR_H)
+    constexpr int RAIL_W       = 134;    // right control-rail width
+    constexpr int RAIL_GAP     = 8;      // gap between graph cell and rail
+
     // Slider geometry — all x-offsets in 626-unit panel-local space (zone w=626)
     constexpr int   SLIDER_ROW_H      = 50;      // row-h:      stereo slider row height
     constexpr int   SLIDER_HALF_H     = 25;      // half-row-h: one channel height

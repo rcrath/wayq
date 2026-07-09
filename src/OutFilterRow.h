@@ -4,6 +4,7 @@
 #include "DragTooltipProvider.h"
 #include "GUIConstants.h"
 #include "OutputFilter.h"
+#include "SpectrumTap.h"
 #include "WayQSlider.h"
 
 // Single-row widget replacing the OUT-filter DualHandleFilterRow.
@@ -17,8 +18,8 @@
 // Gestures inside the unified cell:
 //   • drag on bell area              → mid Freq (X-axis) + mid Gain (Y-axis)
 //   • drag the gold HP / LP handle   → that cutoff
-//   • mouse wheel anywhere           → mid Q (option 1: scroll-wheel)
-//   • drag on bell's slope sideways  → mid Q (option 4: shoulder-grab)
+//   • drag a Q bracket tip handle    → mid Q (the ONLY bell-Q control; the
+//                                      bar between the tips is inert)
 //   • shift held during drag         → fine-tune (0.1× sensitivity)
 //   • double-click on HP/LP handle   → reset that cutoff
 //   • double-click anywhere else     → reset bell trio (F, G, Q)
@@ -35,7 +36,8 @@
 class OutFilterRow : public juce::Component,
                      public juce::TooltipClient,
                      public DragTooltipProvider,
-                     private juce::AudioProcessorValueTreeState::Listener
+                     private juce::AudioProcessorValueTreeState::Listener,
+                     private juce::Timer
 {
 public:
     OutFilterRow (const juce::String& labelText,
@@ -62,6 +64,8 @@ public:
     void mouseDrag        (const juce::MouseEvent& e) override;
     void mouseUp          (const juce::MouseEvent& e) override;
     void mouseDoubleClick (const juce::MouseEvent& e) override;
+    void mouseMove        (const juce::MouseEvent& e) override;
+    void mouseExit        (const juce::MouseEvent& e) override;
 
     // TooltipClient — position-aware: returns different text for HP / LP
     // handles vs. the bell-peak dot vs. anywhere else in the cell.
@@ -77,6 +81,18 @@ public:
     void setLinked (bool linked);
 
     std::function<void(bool)> onLinkChanged;
+
+    // Fired by the graph's right-click display menu (input/output/both/off).
+    // The editor routes this through the top panel's buttons so the buttons,
+    // prefs, and menu all share one state.
+    std::function<void(bool wantIn, bool wantOut)> onDisplayModeChosen;
+
+    // View toggles, driven by the top panel. The taps live on the processor;
+    // the editor hands us pointers once at construction time.
+    void setSpectrumTaps (SpectrumTap* input, SpectrumTap* output);
+    void setBrandingVisible       (bool on);
+    void setInputSpectrumVisible  (bool on);
+    void setOutputSpectrumVisible (bool on);
 
 private:
     enum Knob { KHP = 0, KHpQ, KMidF, KMidG, KMidQ, KLP, KLpQ,
@@ -110,6 +126,7 @@ private:
 
     // Paint + layout helpers for the unified cell.
     juce::Rectangle<int> cellBounds() const;
+    juce::Rectangle<int> railBounds() const;
     void paintUnifiedFilterCell (juce::Graphics& g, juce::Rectangle<int> r);
     void paintCutoffHandle      (juce::Graphics& g, float x, float y0, float y1,
                                      bool isActive, float dotY);
@@ -143,6 +160,9 @@ private:
     // Map a freq->x and x->freq within the cell using log scale 20 Hz..20 kHz.
     float freqToX (float hz, juce::Rectangle<int> cell) const;
     float xToFreq (int   x,  juce::Rectangle<int> cell) const;
+    // Curve-drawing variant: unclamped, so edge-inset pixels extrapolate past
+    // 20 Hz / 20 kHz and the drawn roll-offs finish instead of flattening.
+    float xToFreqExtrapolated (int x, juce::Rectangle<int> cell) const;
     // Symmetric ±DB_RANGE_DISPLAY mapping.
     float gainToY (float db, juce::Rectangle<int> cell) const;
     float yToGain (int   y,  juce::Rectangle<int> cell) const;
@@ -174,21 +194,71 @@ private:
     void syncDeltaButtonsFromParam();
     void syncEqModeXButtonFromParam();
 
+    // Delta/polarity button tooltips depend on both link state (linked = one
+    // control, both channels) and mode (M/S = polarity unavailable).
+    void updateDeltaTooltips();
+
+    // M/S mode listener callback (marshaled to the message thread from
+    // parameterChanged). Auto-unlinks the channels and grays the link button
+    // while M/S is engaged, and drives the L/R <-> M/S channel captions.
+    void onMsModeChanged (bool on);
+
     // Baxandall tilt-handle art, loaded once from BinaryData (yinyang_svg).
     std::unique_ptr<juce::Drawable> yinyangDrawable_;
+
+    // Way Music logo watermark, loaded once from BinaryData; drawn dimly in
+    // the graph's bottom-right quadrant behind the curves.
+    juce::Image wayMusicLogo_;
+
+    // Spectrum viewers. Timer runs at 30 Hz only while a viewer is on; it
+    // pulls fresh frames from the taps and repaints when the curves move.
+    void timerCallback() override;
+    void updateSpectrumTimer();
+    void paintSpectrum (juce::Graphics& g, juce::Rectangle<float> innerF,
+                        juce::Rectangle<int> cell,
+                        const SpectrumTap& tap, juce::Colour colour);
+
+    // Hover readout — shows freq/gain under the cursor over non-control graph
+    // area (issue #4). Lives on the same 30 Hz timer as the spectrum viewers;
+    // hides 1 second after the cursor stops moving, or immediately on exit.
+    void paintHoverReadout (juce::Graphics& g, juce::Rectangle<int> cell);
+
+    SpectrumTap* inTap_  = nullptr;
+    SpectrumTap* outTap_ = nullptr;
+    bool showBranding_   = true;
+    bool showInSpec_     = false;
+    bool showOutSpec_    = false;
+
+    bool             hoverReadoutVisible_ = false;
+    float            hoverFreqHz_         = 0.0f;
+    float            hoverGainDb_         = 0.0f;
+    juce::Point<int> hoverPos_;
 
     WayQSlider knobs_[NumKnobs];
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attach_[NumKnobs];
 
     DoubleClickTextButton tabA_ { "A" }, tabB_ { "B" };
-    DoubleClickTextButton linkBtn_ { "L" };
+    DoubleClickTextButton linkBtn_ { "Link" };
+
+    // L/R <-> M/S mode button + Mix knob — live in the left mode panel below
+    // the delta and P/X buttons (moved here from the old footer strip).
+    // Caption, end labels, and the knob's double-click default follow the
+    // mode in onMsModeChanged; a CLICK also loads the mode's mix default
+    // (L/R = 100%, M/S = 50%) — preset loads keep their saved mix.
+    juce::TextButton msModeBtn_;
+    WayQSlider       mixKnob_;
+    juce::Label      mixLeftLabel_, mixRightLabel_;   // Dry/Wet or Mono/Sides
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> mixAttach_;
     UnifontDoubleClickTextButton deltaPolarityBtn_;     // cycles 0=off / 1=Δ delta / 2=Ø polarity — channel A
     UnifontDoubleClickTextButton deltaPolarityBtn_B_;   // channel B (hidden when linked)
     juce::TextButton eqModeXBtnA_ { "P" };        // P=Pass mode, X=tilt mode — channel A
     juce::TextButton eqModeXBtnB_ { "P" };        // channel B (hidden when linked)
 
     bool linked_     = false;   // constructor's setLinked(true) flips this and runs the full linked-state setup
+    bool preMsLinked_ = false;  // link state when M/S engaged; restored on return to L/R
     int  activeChan_ = 0;     // 0 = A, 1 = B
+    int  preLinkChan_ = 0;    // active channel when link engaged; restored on unlink
+    bool msMode_     = false;  // mirrors the processor's "msMode" param; drives L/R <-> M/S captions + link auto-unlink
     float savedB_[NumKnobs] = {};
 
     DragMode         dragMode_         = DragMode::None;

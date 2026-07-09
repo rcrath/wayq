@@ -18,6 +18,14 @@ public:
 private:
     WayQAudioProcessor& processor_;
     WayQLookAndFeel     lnf_;            // declared first: must outlive the children that use it
+
+    // Resizable vector GUI (issue #8): every panel lives inside content_,
+    // which keeps the fixed design-size layout forever; window resizing just
+    // scales content_ as one vector transform. Shapes, fonts, and mouse
+    // targets all scale together — no per-widget size math anywhere.
+    juce::Component     content_;
+    int logicalW_ = 0, logicalH_ = 0;    // the design size content_ is laid out at
+
     TopPanel            topPanel_;
     OutFilterRow        outFilterRow_;
     DragAwareTooltipWindow tooltipWindow_ { this };
