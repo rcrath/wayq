@@ -206,9 +206,11 @@ private:
     // Baxandall tilt-handle art, loaded once from BinaryData (yinyang_svg).
     std::unique_ptr<juce::Drawable> yinyangDrawable_;
 
-    // Way Music logo watermark, loaded once from BinaryData; drawn dimly in
-    // the graph's bottom-right quadrant behind the curves.
-    juce::Image wayMusicLogo_;
+    // Way Audio logos, loaded once from BinaryData: the large one (with
+    // lettering) is the watermark behind the curves; the small mark sits in
+    // the control rail. Both follow the top bar's logo toggle.
+    std::unique_ptr<juce::Drawable> logoLarge_;
+    std::unique_ptr<juce::Drawable> logoSmall_;
 
     // Spectrum viewers. Timer runs at 30 Hz only while a viewer is on; it
     // pulls fresh frames from the taps and repaints when the curves move.
@@ -238,7 +240,7 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attach_[NumKnobs];
 
     DoubleClickTextButton tabA_ { "A" }, tabB_ { "B" };
-    DoubleClickTextButton linkBtn_ { "Link" };
+    LinkIconButton linkBtn_ { "Link" };
 
     // L/R <-> M/S mode button + Mix knob — live in the left mode panel below
     // the delta and P/X buttons (moved here from the old footer strip).

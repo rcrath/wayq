@@ -48,7 +48,6 @@ namespace GUIConstants
     // Slider geometry — all x-offsets in 626-unit panel-local space (zone w=626)
     constexpr int   SLIDER_ROW_H      = 50;      // row-h:      stereo slider row height
     constexpr int   SLIDER_HALF_H     = 25;      // half-row-h: one channel height
-    constexpr int   LINK_BTN_SIZE     = 28;      // link-size:  link button diameter
     constexpr int   ROW_GAP           = 4;       // row-gap:    vertical gap between rows
     constexpr int   LABEL_TEXT_W      = 113;     // label-w:    SVG text element width (not a layout offset)
     constexpr int   WORKAREA_X        = 135;     // panel-local workarea start (SVG x=137 - zone_left x=2)
@@ -57,96 +56,77 @@ namespace GUIConstants
     constexpr int   LINK_CX           = 604;     // panel-local link button centre (SVG x=606 - zone_left x=2)
     constexpr int   SECTION_PAD       = 12;      // pad:        zone edge padding
     constexpr int   BTN_W             = 84;      // btn-w:      standard button width
+    constexpr int   BTN_H             = 28;      // btn-h:      standard button height (top bar squares, preset bar)
+    constexpr float BTN_RAD           = 5.0f;    // corner radius for buttons, menus and panels
+    constexpr float ICON_BTN_STROKE   = 1.4f;    // stroke width for the drawn top-bar icons
     constexpr int   FRAC_CELL         = 37;      // frac-cell:  fraction grid cell size
     constexpr int   LED_SIZE          = 14;      // led-size:   onset LED square
 
     //==========================================================================
-    // COLORS — dark theme matching wireframe
+    // COLORS — the RhythmEcho palette (kept in step with RhythmEcho's
+    // GUIConstants.h so the shared EQ graph reads the same in both plugins)
     //==========================================================================
     namespace Color
     {
         // Background — deep ocean
-        constexpr uint32_t BG            = 0xFF0C1318;   // deep dark ocean
-        constexpr uint32_t ZONE_BG       = 0xFF121B20;   // zone panel background (10% darker than 0xFF141E24)
-        constexpr uint32_t CENTER_BG     = 0xFF10171D;   // center column background (10% darker than 0xFF121A20)
+        constexpr uint32_t BG            = 0xFF0A1018;   // deep dark ocean
+        constexpr uint32_t SANE_ZONE_BG  = 0xFF10171D;   // panel background (control rail, graph cell)
+        constexpr uint32_t ZONE_BG       = BG;
 
-        // Title — teal + gold
-        constexpr uint32_t TITLE_RHYTHM      = 0xFFA0D8D0;   // "Rhythm" — light teal
-        constexpr uint32_t TITLE_ECHO        = 0xFFE8D090;   // "Echo" — light gold
+        // Brand teal + gold — the logo's own two colours
+        constexpr uint32_t BRAND_TEAL    = 0xFF4A8A8A;
+        constexpr uint32_t BRAND_GOLD    = 0xFF8A7030;
 
-        // Controls — Sane: teal-based
-        constexpr uint32_t SLIDER_BG     = 0xFF2C4450;   // slider track background
-        constexpr uint32_t SLIDER_FILL   = 0xFF4A8A8A;   // slider filled portion (teal)
-        constexpr uint32_t SLIDER_THUMB  = 0xFF4A8A8A;   // thumb color — matches fill
-        constexpr uint32_t SLIDER_NOTCH  = 0xFFE4ECF8;   // 0 dB notch mark — ice blue from logo, +10%
-        constexpr uint32_t SLIDER_BORDER = 0xFF385460;   // track border
-        constexpr uint32_t METER_GREEN   = 0xFF28522E;   // below -12 dB
-        constexpr uint32_t METER_YELLOW  = 0xFF88882E;   // above -12 dB
-        constexpr uint32_t METER_ORANGE  = 0xFF885028;   // approaching 0 dB
-        constexpr uint32_t METER_RED     = 0xFF882828;   // 0 dB and above (clip)
-        constexpr uint32_t METER_BG      = 0xFF121820;   // meter background
+        // Response curves — channel A light teal, channel B light gold
+        constexpr uint32_t TITLE_RHYTHM  = 0xFFA0D8D0;
+        constexpr uint32_t TITLE_ECHO    = 0xFFE8D090;
 
-        // Buttons — dark teal
-        constexpr uint32_t BTN_BG        = 0xFF1C2A32;   // button background
-        constexpr uint32_t BTN_BORDER    = 0xFF385460;   // button border
-        constexpr uint32_t BTN_ACTIVE    = 0xFF80D8D0;   // active/selected button text (bright teal)
-        constexpr uint32_t BTN_TEXT      = 0xFFC8D8D0;   // normal button text
-        constexpr uint32_t BTN_LIT       = 0xFF285868;   // lit button background
+        // Controls — teal-based
+        constexpr uint32_t SLIDER_FILL   = BRAND_TEAL;   // slider / dial filled portion
+        constexpr uint32_t SLIDER_THUMB  = SLIDER_FILL;  // thumb color — matches fill
+        constexpr uint32_t SLIDER_NOTCH  = 0xFFE4ECF8;   // notch mark
+        constexpr uint32_t SLIDER_BORDER = 0xFF666C70;   // track border
 
-        // Fractions — teal tones
-        constexpr uint32_t FRAC_BG       = 0xFF1C2C34;   // fraction cell normal
-        constexpr uint32_t FRAC_SELECT   = 0xFF386878;   // fraction cell selected
-        constexpr uint32_t FRAC_BORDER   = 0xFF2E4450;   // cell border
-        constexpr uint32_t FRAC_TEXT     = 0xFFE0F0E8;   // fraction cell text
+        // Buttons
+        constexpr uint32_t BTN_BG         = SANE_ZONE_BG;
+        constexpr uint32_t BTN_BORDER     = SLIDER_BORDER;   // off btn border
+        constexpr uint32_t BTN_ON_TEXT    = BG;              // on text for standard btns
+        constexpr uint32_t BTN_OFF_TEXT   = 0xFFB4B8BB;      // off btn text
+        constexpr uint32_t BTN_TEAL       = 0xFF59A6A6;      // btn teal — slightly lighter than the slider teal
+        constexpr uint32_t BTN_GOLD       = 0xFFA38E5A;      // btn gold
+        constexpr uint32_t BTN_LIGHT      = 0xFF7BB3B3;      // lighter teal for lit top-bar btns
+        constexpr uint32_t BTN_DIM_BORDER = 0xFF656667;      // unavailable btn border
+        constexpr uint32_t BTN_DIM_TEXT   = 0xFF818384;      // unavailable btn text
 
-        // Text — warm whites
-        constexpr uint32_t LABEL         = 0xFFF0F5F0;   // primary label text
-        constexpr uint32_t LABEL_DIM     = 0xFFC8D8D0;   // dimmed/secondary text
-        constexpr uint32_t SECTION_HDR   = 0xFFC8D8D0;   // section header text
-        constexpr uint32_t FAFO_TEXT     = 0xFFF0E0C0;   // FAFO-specific label color (warm gold)
+        // Readout (preset bar text)
+        constexpr uint32_t READOUT_BG     = BTN_BG;
+        constexpr uint32_t READOUT_BORDER = BTN_BORDER;
+        constexpr uint32_t READOUT_TEXT   = BTN_OFF_TEXT;
 
-        // Delay readout
-        constexpr uint32_t READOUT_BG    = 0xFF121820;   // readout background
-        constexpr uint32_t READOUT_BORDER= 0xFF2E4450;   // readout border
-        constexpr uint32_t READOUT_TEXT  = 0xFFE0F0E8;   // readout text
+        // Graph cell
+        constexpr uint32_t FRAC_BG        = SANE_ZONE_BG;    // graph cell fill
+        constexpr uint32_t FRAC_TEXT      = BTN_OFF_TEXT;    // graph scale text
 
-        // LED — functional colors unchanged
-        constexpr uint32_t LED_GREEN     = 0xFF3CC850;   // onset LED green (Ext SC)
-        constexpr uint32_t LED_RED       = 0xFFC83C3C;   // onset LED red (MIDI)
-        constexpr uint32_t LED_BLUE      = 0xFF50A0E0;   // onset LED blue (Direct In)
-        constexpr uint32_t LED_OFF       = 0xFF283840;   // LED off state
+        // Text
+        constexpr uint32_t LABEL          = BTN_OFF_TEXT;    // primary label text
+        constexpr uint32_t LABEL_DIM      = 0xFF6B727B;      // dimmed/secondary text
+        constexpr uint32_t SECTION_HDR    = BTN_OFF_TEXT;
 
-        // Link button
-        constexpr uint32_t LINK_BG       = 0xFF283840;
-        constexpr uint32_t LINK_ACTIVE   = 0xFF50A8A0;
-        constexpr uint32_t LINK_TEXT     = 0xFFD4A84A;
-
-        // OutFilterRow A/B tabs
-        constexpr juce::uint32 TAB_ACTIVE   = 0xffd4a84a;  // active gold
-        constexpr juce::uint32 TAB_INACTIVE = 0xffe9d3a4;  // washed lighter gold
-        constexpr juce::uint32 TAB_TEXT_OFF = 0xff666666;  // gray text on inactive
-        constexpr juce::uint32 TAB_TEXT_ON  = 0xff1a1a1a;  // dark text on active
-        constexpr juce::uint32 ROW_LABEL    = 0xffd4a84a;  // matches active gold
-
-        // FAFO gold subtheme
-        constexpr uint32_t FAFO_TRACK_BG    = 0xFF3E3418;   // FAFO slider track background (dark gold)
-        constexpr uint32_t FAFO_TRACK_BORDER= 0xFF8A7030;   // FAFO slider track fill (gold)
-        constexpr uint32_t FAFO_THUMB_FILL  = 0xFF8A7030;   // FAFO thumb — matches fill
-        constexpr uint32_t FAFO_THUMB_STROKE= 0xFFE8D090;   // FAFO thumb stroke (light gold)
-
-        // Mode accent — Way Music logo gold
-        constexpr uint32_t MODE_ACCENT        = 0xFFE8C840;   // golden yellow from Way Music logo
-        constexpr uint32_t MODE_ACCENT_BRIGHT = 0xFFFFE88A;   // MODE_ACCENT lifted toward white for "This Is SANE/FAFO" emphasis
+        // Popup menus
+        constexpr uint32_t MENU_BG           = BG;
+        constexpr uint32_t MENU_BORDER       = SANE_ZONE_BG;
+        constexpr uint32_t MENU_TEXT         = LABEL;
+        constexpr uint32_t MENU_TEXT_UNAVAIL = BTN_DIM_TEXT;
 
         // Branding
-        constexpr uint32_t BRAND_TEXT    = 0xFF90B0A8;
-        constexpr uint32_t DIM_LABEL     = 0xFF507068;   // dim-label: "prime" annotations
+        constexpr uint32_t BRAND_TEXT        = BTN_LIGHT;
 
-        // OutFilterRow frequency-cell gradient centre
-        constexpr uint32_t FREQ_BRIGHT   = 0xFF80B0C0;   // freq-cell gradient center (brighter than FRAC_SELECT, dimmer than FRAC_TEXT)
+        // Graph display
+        constexpr uint32_t GRIDLINES         = 0xFF30363C;
+        constexpr uint32_t DISPLAY_SHADERS   = 0xFFD9D9D9;   // use at ~10% opacity
 
-        // River (cascade delay meter)
-        constexpr uint32_t RIVER_BG      = 0xFF0A1018;   // darker than ZONE_BG
+        // Bell halo gradient centre
+        constexpr uint32_t FREQ_BRIGHT       = SLIDER_FILL;  // use at 0.4 alpha
     }
 
     //==========================================================================
@@ -168,7 +148,7 @@ namespace GUIConstants
         constexpr float FRAC_SIZE      = 18.9f;    // fraction cell text      (12 * 1.26 * 1.25)
         constexpr float FRAC_HDR_SIZE  = 15.8f;    // fraction header         (10 * 1.26 * 1.25)
         constexpr float READOUT_SIZE   = 20.5f;    // delay readout text      (13 * 1.26 * 1.25)
-        constexpr float BTN_SIZE       = 20.5f;    // button text             (13 * 1.26 * 1.25)
+        constexpr float BTN_SIZE       = 19.0f;    // button text
         constexpr float BRAND_SIZE      = 17.4f;    // branding version line   (11 * 1.26 * 1.25)
         constexpr float BRAND_SMALL_SIZE = 11.0f;   // branding long lines — sized to fit 130px center column
         constexpr float LINK_SIZE      = 15.8f;    // link button "L"         (10 * 1.26 * 1.25)

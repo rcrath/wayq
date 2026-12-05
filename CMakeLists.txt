@@ -1,5 +1,5 @@
 cmake_minimum_required (VERSION 3.22)
-project (WayQ VERSION 1.0.0)
+project (WayQ VERSION 1.1.0)
 
 set (CMAKE_CXX_STANDARD 17)
 set (CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -36,11 +36,15 @@ juce_add_plugin (WayQ
 juce_add_binary_data (WayQData
     SOURCES
         src/Amarna-Regular.ttf
-        src/AveriaGruesaLibre-Regular.ttf
-        src/BarlowCondensed-Regular.ttf
-        src/OpenSansCondensed-Light.ttf
+        src/assets/fonts/Barlow-Regular.ttf
+        src/assets/fonts/Barlow-Medium.ttf
+        src/assets/fonts/Barlow-SemiBold.ttf
+        src/assets/fonts/Barlow-Bold.ttf
         src/unifont.otf
-        src/WayMusicLight740x371.png
+        src/assets/images/logo.svg
+        src/assets/images/logoWithText.svg
+        src/assets/images/linkOn.svg
+        src/assets/images/linkOff.svg
         src/yinyang.svg
 )
 

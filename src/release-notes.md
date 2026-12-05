@@ -1,20 +1,20 @@
-# WayQ v1.0.0
+# WayQ v1.1.0
 
-First full release of WayQ, the two-channel EQ from Way Music.
+A new look for WayQ, matching RhythmEcho and the rest of the Way Audio family. Nothing about the sound has changed.
 
 ## New
 
-release 1.0.0 
-
-improved UI
+- The Way Audio look: deep navy background, teal and gold accents, and the Barlow typeface throughout.
+- Top-bar buttons are now drawn icons (previous / next preset, preset management, undo, redo, tooltips, bypass, menu).
+- The Link button is a chain icon.
+- The new Way Audio logo: large behind the graph, small in the control strip. Both follow the logo on/off button.
 
 ## Improved
 
-- Fully reworked layout: a taller graph, all controls gathered in a rail on the right, channel buttons in the left gutter (teal L, amber R), even margins, and bigger, readable frequency and dB numbers.
-- The Link button is spelled out and sits next to the dial; unlinking now returns you to the channel you were on.
-- The EQ curve now runs cleanly to the edges of the display instead of flattening at the extremes.
+- Flat, rounded buttons that light up when on.
+- The preset box and its menus are rounded and dark, to match.
+- The control strip on the right is a rounded panel.
 
-## Fixed
+## Changed
 
-- The delta/invert button cycles off → delta → invert → off as intended.
-- Switching out of M/S mode no longer links the channels on its own.
+- "Way Music" is now "Way Audio" everywhere: the menu, the About box and the install agreement.

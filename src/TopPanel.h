@@ -35,63 +35,7 @@
 #include "GUIConstants.h"
 #include "WayQLookAndFeel.h"
 #include "AppPrefs.h"
-
-// TextButton that draws its text using the GNU Unifont typeface. Needed for
-// glyphs outside the Averia range — e.g. U+23FB (power symbol) on the bypass
-// button. Base-class paint handles the chrome/background/border so on/off
-// colour states behave exactly like a normal TextButton.
-class UnifontTextButton : public juce::TextButton
-{
-public:
-    using juce::TextButton::TextButton;
-
-    void paintButton (juce::Graphics& g,
-                      bool shouldDrawButtonAsHighlighted,
-                      bool shouldDrawButtonAsDown) override
-    {
-        auto& lf = getLookAndFeel();
-        lf.drawButtonBackground (g, *this,
-                                 findColour (getToggleState() ? buttonOnColourId
-                                                              : buttonColourId),
-                                 shouldDrawButtonAsHighlighted,
-                                 shouldDrawButtonAsDown);
-
-        const auto colour = findColour (getToggleState() ? textColourOnId : textColourOffId);
-        g.setColour (colour);
-        const float glyphH = (float) juce::jmin (getWidth(), getHeight()) * 0.75f;
-        auto font = getUnifontFont (glyphH);
-        g.setFont (font);
-
-        // Some Windows setups silently render a zero-width/zero-height glyph
-        // for U+23FB even though the Unifont typeface loaded. Measure before
-        // trusting it, so the button is never left blank.
-        juce::GlyphArrangement ga;
-        ga.addLineOfText (font, getButtonText(), 0.0f, 0.0f);
-        const auto glyphBounds = ga.getBoundingBox (0, -1, true);
-
-        if (glyphBounds.getWidth() > 0.5f && glyphBounds.getHeight() > 0.5f)
-        {
-            g.drawText (getButtonText(), getLocalBounds(), juce::Justification::centred, false);
-            return;
-        }
-
-        // Vector fallback — hand-drawn IEC power symbol (circle with a gap at
-        // the top, vertical stroke through the gap), sized ~65% of the button.
-        const auto bounds = getLocalBounds().toFloat();
-        const float d = juce::jmin (bounds.getWidth(), bounds.getHeight()) * 0.65f;
-        const auto centre = bounds.getCentre();
-        const float strokeW = juce::jmax (1.5f, d * 0.12f);
-
-        const float gapHalf = 0.45f;   // radians either side of straight up
-        juce::Path arc;
-        arc.addCentredArc (centre.x, centre.y, d * 0.5f, d * 0.5f, 0.0f,
-                           gapHalf, juce::MathConstants<float>::twoPi - gapHalf, true);
-        g.strokePath (arc, juce::PathStrokeType (strokeW, juce::PathStrokeType::curved,
-                                                 juce::PathStrokeType::rounded));
-
-        g.drawLine (centre.x, centre.y - d * 0.58f, centre.x, centre.y - d * 0.05f, strokeW);
-    }
-};
+#include "TopBarIconButton.h"
 
 class TopPanel : public juce::Component,
                   private juce::ChangeListener,
@@ -102,35 +46,31 @@ public:
     explicit TopPanel (WayQAudioProcessor& proc)
         : proc_ (proc)
     {
-        styleToggleButton (prevBtn_,      "<");
-        styleToggleButton (nextBtn_,      ">");
-        // Three-bar hamburger glyph (U+2630) — needs Unifont, outside Averia.
-        styleToggleButton (hamburgerBtn_, juce::String::fromUTF8 ("\xe2\x98\xb0"));
-        hamburgerBtn_.setComponentID ("unifont");
+        // Icon buttons draw their own vector icon; the text is only the
+        // accessible name.
+        styleToggleButton (prevBtn_,      "Previous Preset");
+        styleToggleButton (nextBtn_,      "Next Preset");
+        styleToggleButton (hamburgerBtn_, "Menu");
 
-        styleToggleButton (presetMgmtBtn_, juce::String::fromUTF8 ("\xf0\x9f\x93\x9a"));
+        styleToggleButton (presetMgmtBtn_, "Preset Management");
         presetMgmtBtn_.setTooltip ("preset management");
         presetMgmtBtn_.onClick = [this] { showPresetMgmtMenu(); };
 
-        // Undo glyph (U+21A9) — needs Unifont, outside Averia.
-        styleToggleButton (undoBtn_, juce::String::fromUTF8 ("\xe2\x86\xa9"));
-        undoBtn_.setComponentID ("unifont");
+        styleToggleButton (undoBtn_, "Undo");
         undoBtn_.setTooltip ("Undo, CTRL-Z");
         undoBtn_.onClick = [this] { proc_.undo(); };
 
-        // Redo glyph (U+21AA) — needs Unifont, outside Averia.
-        styleToggleButton (redoBtn_, juce::String::fromUTF8 ("\xe2\x86\xaa"));
-        redoBtn_.setComponentID ("unifont");
+        styleToggleButton (redoBtn_, "Redo");
         redoBtn_.setTooltip ("Redo, CTRL-Y");
         redoBtn_.onClick = [this] { proc_.redo(); };
 
-        // Power glyph (U+23FB). Semantics are inverted vs. PID_BYPASS:
+        // Power icon. Semantics are inverted vs. PID_BYPASS:
         //   toggle lit (on)   → plugin engaged  → PID_BYPASS = 0
         //   toggle unlit (off) → true bypass    → PID_BYPASS = 1
         // PID_BYPASS keeps JUCE/host convention (true = bypassed) internally;
         // only the UI flips the mapping. Managed manually (no ButtonAttachment)
         // so we can invert cleanly on both the read and write side.
-        styleToggleButton (bypassBtn_, juce::String::fromUTF8 ("\xe2\x8f\xbb"));
+        styleToggleButton (bypassBtn_, "Bypass");
         bypassBtn_.setClickingTogglesState (true);
         bypassBtn_.setTooltip ("power — lit means the plugin is engaged; unlit is a true bypass.");
         if (auto* pBypass = proc_.apvts.getRawParameterValue (WayQAudioProcessor::PID_BYPASS))
@@ -148,7 +88,7 @@ public:
         proc_.apvts.addParameterListener (WayQAudioProcessor::PID_BYPASS, this);
 
         // UI-only state (not automated, not saved with the preset).
-        styleToggleButton (tooltipsBtn_, "?");
+        styleToggleButton (tooltipsBtn_, "Tooltips");
         tooltipsBtn_.setClickingTogglesState (true);
         tooltipsBtn_.setToggleState (true, juce::dontSendNotification);
         tooltipsBtn_.setTooltip ("tooltips on/off.");
@@ -195,13 +135,10 @@ public:
         nextBtn_.onClick      = [this] { stepSlot (+1); };
         hamburgerBtn_.onClick = [this] { showHamburgerMenu(); };
 
-        const auto controlBg   = juce::Colour (GUIConstants::Color::ZONE_BG);
-        const auto faintBorder = controlBg.brighter (0.10f);
-        const auto dimText     = juce::Colour (GUIConstants::Color::LABEL_DIM);
-        slotsCombo_.setColour (juce::ComboBox::backgroundColourId, controlBg);
-        slotsCombo_.setColour (juce::ComboBox::textColourId,       dimText);
-        slotsCombo_.setColour (juce::ComboBox::outlineColourId,    faintBorder);
-        slotsCombo_.setColour (juce::ComboBox::arrowColourId,      dimText);
+        slotsCombo_.setColour (juce::ComboBox::backgroundColourId, juce::Colour (GUIConstants::Color::BTN_BG));
+        slotsCombo_.setColour (juce::ComboBox::textColourId,       juce::Colour (GUIConstants::Color::READOUT_TEXT));
+        slotsCombo_.setColour (juce::ComboBox::outlineColourId,    juce::Colour (GUIConstants::Color::BTN_BORDER));
+        slotsCombo_.setColour (juce::ComboBox::arrowColourId,      juce::Colour (GUIConstants::Color::BTN_OFF_TEXT));
         slotsCombo_.onChange = [this]
         {
             const int id = slotsCombo_.getSelectedId();
@@ -257,8 +194,8 @@ public:
     {
         auto full = getLocalBounds().reduced (2);
 
-        const int rowH  = juce::jmin (22, full.getHeight());
-        const int btnW  = GUIConstants::LINK_BTN_SIZE;   // 28, matches A/B link buttons
+        const int rowH  = juce::jmin (GUIConstants::BTN_H, full.getHeight());   // preset bar matches the buttons
+        const int btnW  = GUIConstants::BTN_H;
         const int gap   = 3;
         const int midY  = full.getCentreY();
         auto b = full.withSizeKeepingCentre (full.getWidth(), rowH);
@@ -352,23 +289,17 @@ public:
         }
     }
 
-    void styleButton (juce::TextButton& b, const juce::String& text)
-    {
-        const auto controlBg = juce::Colour (GUIConstants::Color::BTN_BG);
-        b.setButtonText (text);
-        b.setColour (juce::TextButton::buttonColourId,    controlBg);
-        b.setColour (juce::TextButton::buttonOnColourId,  controlBg.brighter (0.10f));
-        b.setColour (juce::TextButton::textColourOffId,   juce::Colour (GUIConstants::Color::BTN_TEXT));
-        b.setColour (juce::TextButton::textColourOnId,    juce::Colour (GUIConstants::Color::BTN_ACTIVE));
-        addAndMakeVisible (b);
-    }
-
+    // Top-bar button scheme: dark fill + grey border + grey icon/text when
+    // off; light teal fill + dark icon/text when lit.
     void styleToggleButton (juce::TextButton& b, const juce::String& text)
     {
-        // Inversion: on-state = BTN_ACTIVE background + dark text (ZONE_BG).
-        styleButton (b, text);
-        b.setColour (juce::TextButton::buttonOnColourId, juce::Colour (GUIConstants::Color::BTN_ACTIVE));
-        b.setColour (juce::TextButton::textColourOnId,   juce::Colour (GUIConstants::Color::ZONE_BG));
+        b.setButtonText (text);
+        b.setColour (juce::TextButton::buttonColourId,    juce::Colour (GUIConstants::Color::BTN_BG));
+        b.setColour (juce::TextButton::buttonOnColourId,  juce::Colour (GUIConstants::Color::BTN_LIGHT));
+        b.setColour (juce::TextButton::textColourOffId,   juce::Colour (GUIConstants::Color::BTN_OFF_TEXT));
+        b.setColour (juce::TextButton::textColourOnId,    juce::Colour (GUIConstants::Color::BG));
+        b.setColour (juce::ComboBox::outlineColourId,     juce::Colour (GUIConstants::Color::BTN_BORDER));
+        addAndMakeVisible (b);
     }
 
     void refresh()
@@ -492,7 +423,7 @@ public:
     void showHamburgerMenu()
     {
         juce::PopupMenu m;
-        m.addItem (1, "Way Music");
+        m.addItem (1, "Way Audio");
         m.addItem (2, "WayQ");
         m.addItem (3, "Help");
         m.addItem (4, "WayQ on YouTube (TBA)");
@@ -531,7 +462,7 @@ public:
     {
         juce::String msg =
             juce::String ("WayQ ") + PLUGIN_VERSION + "\n"
-            "A project of Rich Rath and Way Music.\n"
+            "A project of Rich Rath and Way Audio.\n"
             "(c) 2026, all rights reserved.\n\n"
             "Contact: TBA";
 
@@ -880,10 +811,15 @@ public:
 
     WayQAudioProcessor& proc_;
 
-    juce::TextButton  prevBtn_, nextBtn_, hamburgerBtn_, presetMgmtBtn_, tooltipsBtn_,
-                      undoBtn_, redoBtn_, perfModeBtn_,
-                      brandingBtn_;
-    UnifontTextButton bypassBtn_;    // power glyph U+23FB needs Unifont
+    TopBarIconButton prevBtn_       { TopBarIconButton::Icon::prev,       "Previous Preset" };
+    TopBarIconButton nextBtn_       { TopBarIconButton::Icon::next,       "Next Preset" };
+    TopBarIconButton presetMgmtBtn_ { TopBarIconButton::Icon::presetMgmt, "Preset Management" };
+    TopBarIconButton undoBtn_       { TopBarIconButton::Icon::undo,       "Undo" };
+    TopBarIconButton redoBtn_       { TopBarIconButton::Icon::redo,       "Redo" };
+    TopBarIconButton tooltipsBtn_   { TopBarIconButton::Icon::tooltips,   "Tooltips" };
+    TopBarIconButton bypassBtn_     { TopBarIconButton::Icon::bypass,     "Bypass" };
+    TopBarIconButton hamburgerBtn_  { TopBarIconButton::Icon::menu,       "Menu" };
+    juce::TextButton perfModeBtn_, brandingBtn_;
     juce::ComboBox    slotsCombo_;
 
 public:

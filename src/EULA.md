@@ -10,4 +10,4 @@ The full license text is in the `LICENSE` file in the WayQ source repository, an
 
 **Acceptance.** Installing WayQ constitutes acceptance of the GNU GPL v3.
 
-*Way Music / Way.Net — 2026*
+*Way Audio / Way.Net — 2026*

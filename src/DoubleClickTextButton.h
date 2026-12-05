@@ -104,3 +104,47 @@ public:
         }
     }
 };
+
+// Link button: standard button chrome with the chain icon in place of text —
+// joined chain when linked (lit), split chain when unlinked.
+class LinkIconButton : public DoubleClickTextButton
+{
+public:
+    using DoubleClickTextButton::DoubleClickTextButton;
+
+    void paintButton (juce::Graphics& g,
+                      bool shouldDrawButtonAsHighlighted,
+                      bool shouldDrawButtonAsDown) override
+    {
+        const bool linked = getToggleState();
+        getLookAndFeel().drawButtonBackground (g, *this,
+                                               findColour (linked ? buttonOnColourId : buttonColourId),
+                                               shouldDrawButtonAsHighlighted,
+                                               shouldDrawButtonAsDown);
+
+        const auto& icon = linked ? linkedIcon_ : unlinkedIcon_;
+        if (icon == nullptr)
+            return;
+
+        const float scale   = (float) getHeight() / (float) GUIConstants::BTN_H;
+        const auto  artwork = icon->getDrawableBounds();
+        const auto  area    = juce::Rectangle<float> (artwork.getWidth() * scale, artwork.getHeight() * scale)
+                                  .withCentre (getLocalBounds().toFloat().getCentre());
+        icon->drawWithin (g, area, juce::RectanglePlacement::centred, isEnabled() ? 1.0f : 0.5f);
+    }
+
+private:
+    static std::unique_ptr<juce::Drawable> loadIcon (const char* data, int size,
+                                                    juce::uint32 original, juce::uint32 colour)
+    {
+        auto icon = juce::Drawable::createFromImageData (data, (size_t) size);
+        if (icon != nullptr)
+            icon->replaceColour (juce::Colour (original), juce::Colour (colour));
+        return icon;
+    }
+
+    const std::unique_ptr<juce::Drawable> linkedIcon_ = loadIcon (
+        BinaryData::linkOn_svg, BinaryData::linkOn_svgSize, 0xff666c70, GC::BTN_ON_TEXT);
+    const std::unique_ptr<juce::Drawable> unlinkedIcon_ = loadIcon (
+        BinaryData::linkOff_svg, BinaryData::linkOff_svgSize, 0xffb4b8bb, GC::BTN_OFF_TEXT);
+};

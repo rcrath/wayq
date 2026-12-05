@@ -5,7 +5,7 @@
 #include "IO.h"
 #include "SpectrumTap.h"
 
-static constexpr const char* PLUGIN_VERSION = "v1.0.0";
+static constexpr const char* PLUGIN_VERSION = "v1.1.0";
 
 class WayQAudioProcessor : public juce::AudioProcessor,
                            public juce::ChangeBroadcaster

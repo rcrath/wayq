@@ -1,5 +1,18 @@
 # WayQ revision history
 
+## 1.1.0 (2026-12-04)
+
+Since v1.0.0 (GUI only; no DSP or parameter changes):
+
+- **RhythmEcho look and feel**: `GUIConstants.h` colour set replaced with the RhythmEcho palette (navy background, teal/gold brand colours, grey borders); button height, corner radius and icon stroke constants added. `WayQLookAndFeel.h` rewritten around Barlow: flat rounded buttons (border only when off), rounded combo box with chevron, rounded dark popup menu with dot tick, tooltip; rotary and linear slider painters kept.
+- **Top bar**: new `TopBarIconButton.h` (from RhythmEcho, text-entry icon dropped) draws prev/next, preset management, undo, redo, tooltips, bypass and menu as vector icons; the old glyph-button class is gone; preset box matches button height.
+- **Link button**: new `LinkIconButton` in `DoubleClickTextButton.h` draws the chain icon inside standard button chrome.
+- **Graph and rail** (`OutFilterRow`): all colours remapped; control rail is a rounded filled panel with the small logo between the top channel buttons and the link button; large logo watermark top-right; wordmark stays Amarna, recoloured teal/gold; two dead paint blocks and unused locals removed.
+- **Assets**: four Barlow weights and four SVGs (logo, logo with text, link on/off) added under `src/assets/`; Averia, Barlow Condensed, the bogus Open Sans file and the Way Music PNG removed; `CMakeLists.txt` binary-data list updated.
+- **Naming**: Way Music → Way Audio in the menu, About box, EULA and notes.
+- **Repo**: `.gitignore` now covers `claude/`, `src/graphify-out/` and `.claude/skills/`; the ten skill files are removed from the repo (kept locally).
+- **Version**: 1.1.0 in CMakeLists; v1.1.0 in PluginProcessor.h.
+
 ## 1.0.0 (2026-07-08)
 
 Since v0.1.1-alpha:
@@ -13,7 +26,7 @@ Since v0.1.1-alpha:
 - **Resizable GUI** (#8): fixed design-size layout scaled as one vector transform; corner-drag with locked aspect, size persisted in app prefs.
 - **Layout rebuild** (#9): uniform 58px frame; graph cell ~2:1; right control rail (single centered column: L delta, L Pass/Bax, Link, dial, L/R–M/S, R delta, R Pass/Bax); channel tabs as real buttons in the left gutter (teal A / amber B active states); axis labels enlarged; link button full-width "Link".
 - **Link-state fixes**: unlink returns to the tab active at link time; tab lit-state owned solely by the channel-switch path; rebuilt editors in M/S no longer restore a phantom "linked" state on return to L/R.
-- **Branding**: WayQ wordmark (Amarna, bundled) and Way Music logo watermarks behind the curves, top-bar toggle; hidden value-bridge sliders no longer paint (stray notch at top center).
+- **Branding**: WayQ wordmark (Amarna, bundled) and Way Audio logo watermarks behind the curves, top-bar toggle; hidden value-bridge sliders no longer paint (stray notch at top center).
 - **Version**: 1.0.0 in CMakeLists; v1.0.0 in PluginProcessor.h.
 
 ## 0.1.1-alpha (2026-06-25)

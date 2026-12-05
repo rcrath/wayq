@@ -1,8 +1,6 @@
 #include "OutFilterRow.h"
 #include "WayQLookAndFeel.h"
 
-namespace { constexpr int kTabWidth = 36; }
-
 // Display constants — kept in one place so paint and hit-test stay consistent.
 namespace
 {
@@ -33,13 +31,13 @@ namespace
     // without competing with the curves, handles, and spectrum (all of which
     // draw OVER them). Single numbers for later taste tweaks.
     constexpr float kWordmarkAlpha       = 0.8f;    // "WayQ" text, bottom-left quadrant
-    constexpr float kLogoAlpha           = 0.7f;    // Way Music logo, top-right quadrant
+    constexpr float kLogoAlpha           = 0.7f;    // Way Audio logo, top-right quadrant
 
-    // Spectrum viewers, coloured from the top-bar button style sheet: input
-    // (signal at rest, pre-EQ) = the buttons' rest-text pale teal-white;
-    // output (the result) = the buttons' active bright teal.
-    constexpr juce::uint32 kSpecInColour  = GC::BTN_TEXT;
-    constexpr juce::uint32 kSpecOutColour = GC::BTN_ACTIVE;
+    // Spectrum viewers, coloured from the button style sheet: input (signal
+    // at rest, pre-EQ) = the buttons' rest-text grey; output (the result) =
+    // the buttons' lit teal.
+    constexpr juce::uint32 kSpecInColour  = GC::BTN_OFF_TEXT;
+    constexpr juce::uint32 kSpecOutColour = GC::BTN_TEAL;
     constexpr float kSpecFillAlpha        = 0.16f;
     constexpr float kSpecLineAlpha        = 0.55f;
     constexpr int   kSpecFps              = 30;     // GUI pull/repaint rate
@@ -175,20 +173,18 @@ OutFilterRow::OutFilterRow (const juce::String& labelText,
     }
 
     // Channel tab buttons — real buttons in the left gutter (unlinked only),
-    // modeled on the link button's scheme: Ch L lights teal (the channel A
-    // curve color) when active, Ch R lights amber (the channel B curve color).
+    // in the standard button scheme: Ch L lights teal (the channel A color)
+    // when active, Ch R lights gold (the channel B color).
     auto styleTab = [] (DoubleClickTextButton& b, juce::uint32 activeBg)
     {
         // Lit state is owned by selectChannel() — never by the click itself,
         // so the two tabs can't drift into both-lit or neither-lit.
         b.setClickingTogglesState (false);
-        b.setColour (juce::TextButton::buttonColourId,   juce::Colour (GC::LINK_BG));
+        applyStandardButtonStyle (b);
         b.setColour (juce::TextButton::buttonOnColourId, juce::Colour (activeBg));
-        b.setColour (juce::TextButton::textColourOffId,  juce::Colour (GC::LINK_TEXT));
-        b.setColour (juce::TextButton::textColourOnId,   juce::Colour (GC::LINK_BG));
     };
-    styleTab (tabA_, GC::TITLE_RHYTHM);   // teal when active
-    styleTab (tabB_, GC::TITLE_ECHO);     // amber when active
+    styleTab (tabA_, GC::BTN_TEAL);   // teal when active
+    styleTab (tabB_, GC::BTN_GOLD);   // gold when active
 
     // Bell peak (mid freq+gain thumb) gets z-priority over the channel buttons:
     // when a click lands within the peak's grab radius, the button refuses the
@@ -223,7 +219,7 @@ OutFilterRow::OutFilterRow (const juce::String& labelText,
 
     linkBtn_.setClickingTogglesState (true);
     linkBtn_.setToggleState (linked_, juce::dontSendNotification);
-    applyLinkButtonStyle (linkBtn_);
+    applyStandardButtonStyle (linkBtn_);
     linkBtn_.setTooltip ("on: link channels. off: restore previous. double click reset just these to their default");
     linkBtn_.onClick = [this]
     {
@@ -240,17 +236,17 @@ OutFilterRow::OutFilterRow (const juce::String& labelText,
     // (channel A's button) drives BOTH channels, B's button hidden — no
     // channel distinction while linked. Unlinked = both buttons, per-channel.
     // In M/S mode polarity (2) is unavailable — the cycle skips it.
-    auto setupDeltaPolBtn = [&] (DoubleClickTextButton& btn)
+    // Colours: dark fill + grey border/glyph when off; filled with the
+    // channel's accent (A teal, B gold) + dark glyph when on.
+    auto setupDeltaPolBtn = [&] (DoubleClickTextButton& btn, juce::uint32 accent)
     {
-        btn.setColour (juce::TextButton::buttonColourId,   juce::Colour (GC::FAFO_TRACK_BG));
-        btn.setColour (juce::TextButton::buttonOnColourId, juce::Colour (GC::TAB_ACTIVE));
-        btn.setColour (juce::TextButton::textColourOffId,  juce::Colour (GC::TAB_ACTIVE));
-        btn.setColour (juce::TextButton::textColourOnId,   juce::Colour (GC::BG));
+        applyStandardButtonStyle (btn);
+        btn.setColour (juce::TextButton::buttonOnColourId, juce::Colour (accent));
         btn.setComponentID ("unifont");
         addAndMakeVisible (btn);
     };
-    setupDeltaPolBtn (deltaPolarityBtn_);
-    setupDeltaPolBtn (deltaPolarityBtn_B_);
+    setupDeltaPolBtn (deltaPolarityBtn_,   GC::BTN_TEAL);
+    setupDeltaPolBtn (deltaPolarityBtn_B_, GC::BTN_GOLD);
     updateDeltaTooltips();
 
     deltaPolarityBtn_.onClick = [this]
@@ -291,18 +287,22 @@ OutFilterRow::OutFilterRow (const juce::String& labelText,
     };
 
     // EQ mode X toggle (P = HP/LP pass mode, X = tilt mode) — per-channel A+B pair.
-    auto setupModeXBtn = [&] (juce::TextButton& btn)
+    // Colours: channel accent (A teal, B gold) as border + letter when off (P),
+    // filled with the accent + dark letter when on (X).
+    auto setupModeXBtn = [&] (juce::TextButton& btn, juce::uint32 accent)
     {
+        const juce::Colour channelColour (accent);
         btn.setClickingTogglesState (true);
-        btn.setColour (juce::TextButton::buttonColourId,   juce::Colour (GC::FAFO_TRACK_BG));
-        btn.setColour (juce::TextButton::buttonOnColourId, juce::Colour (GC::TAB_ACTIVE));
-        btn.setColour (juce::TextButton::textColourOffId,  juce::Colour (GC::TAB_ACTIVE));
-        btn.setColour (juce::TextButton::textColourOnId,   juce::Colour (GC::BG));
+        btn.setColour (juce::TextButton::buttonColourId,   juce::Colour (GC::BTN_BG));
+        btn.setColour (juce::TextButton::buttonOnColourId, channelColour);
+        btn.setColour (juce::TextButton::textColourOffId,  channelColour);
+        btn.setColour (juce::TextButton::textColourOnId,   juce::Colour (GC::BTN_ON_TEXT));
+        btn.setColour (juce::ComboBox::outlineColourId,    channelColour);
         btn.setTooltip ("P=HP/LP Pass filters, X=tilt EQ");
         addAndMakeVisible (btn);
     };
-    setupModeXBtn (eqModeXBtnA_);
-    setupModeXBtn (eqModeXBtnB_);
+    setupModeXBtn (eqModeXBtnA_, GC::BTN_TEAL);
+    setupModeXBtn (eqModeXBtnB_, GC::BTN_GOLD);
     eqModeXBtnA_.onClick = [this]
     {
         const bool on = eqModeXBtnA_.getToggleState();
@@ -352,14 +352,10 @@ OutFilterRow::OutFilterRow (const juce::String& labelText,
     if (msMode_)
         preMsLinked_ = false;
 
-    // L/R <-> M/S mode button — same look as the top bar's toggles; drives
-    // the processor's msMode parameter. Caption/labels sync in onMsModeChanged.
+    // L/R <-> M/S mode button — the standard button scheme; drives the
+    // processor's msMode parameter. Caption/labels sync in onMsModeChanged.
     {
-        const auto controlBg = juce::Colour (GC::BTN_BG);
-        msModeBtn_.setColour (juce::TextButton::buttonColourId,   controlBg);
-        msModeBtn_.setColour (juce::TextButton::buttonOnColourId, juce::Colour (GC::BTN_ACTIVE));
-        msModeBtn_.setColour (juce::TextButton::textColourOffId,  juce::Colour (GC::BTN_TEXT));
-        msModeBtn_.setColour (juce::TextButton::textColourOnId,   juce::Colour (GC::ZONE_BG));
+        applyStandardButtonStyle (msModeBtn_);
         msModeBtn_.setClickingTogglesState (true);
         msModeBtn_.setTooltip ("L/R = normal stereo. M/S = left tab EQs the mid (center), right tab the side (stereo edges).");
         msModeBtn_.setToggleState (*apvts_.getRawParameterValue ("msMode") > 0.5f,
@@ -389,7 +385,7 @@ OutFilterRow::OutFilterRow (const juce::String& labelText,
         // rotary painter), double-click default follows the mode.
         mixKnob_.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
         mixKnob_.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
-        mixKnob_.setColour (juce::Slider::backgroundColourId, juce::Colour (GC::SLIDER_BG));
+        mixKnob_.setColour (juce::Slider::backgroundColourId, juce::Colour (GC::SLIDER_BORDER));
         mixKnob_.setColour (juce::Slider::trackColourId,      juce::Colour (GC::SLIDER_FILL));
         mixKnob_.setColour (juce::Slider::thumbColourId,      juce::Colour (GC::SLIDER_NOTCH));
         mixKnob_.setTooltip ("mix — L/R mode: dry against EQ'd, default 100%. M/S mode: mono (left end) to sides (right end), default 50% = neutral. Level stays flat across the travel.");
@@ -400,8 +396,8 @@ OutFilterRow::OutFilterRow (const juce::String& labelText,
         auto setupEndLabel = [&] (juce::Label& l, juce::Justification j)
         {
             l.setJustificationType (j);
-            l.setColour (juce::Label::textColourId, juce::Colour (GC::LABEL_DIM));
-            l.setFont (getAveriaFont (12.0f));
+            l.setColour (juce::Label::textColourId, juce::Colour (GC::LABEL));
+            l.setFont (getBarlowFont (13.0f));
             addAndMakeVisible (l);
         };
         setupEndLabel (mixLeftLabel_,  juce::Justification::centredLeft);
@@ -411,9 +407,10 @@ OutFilterRow::OutFilterRow (const juce::String& labelText,
     yinyangDrawable_ = juce::Drawable::createFromImageData (
         BinaryData::yinyang_svg, (size_t) BinaryData::yinyang_svgSize);
 
-    wayMusicLogo_ = juce::ImageCache::getFromMemory (
-        BinaryData::WayMusicLight740x371_png,
-        BinaryData::WayMusicLight740x371_pngSize);
+    logoLarge_ = juce::Drawable::createFromImageData (
+        BinaryData::logoWithText_svg, (size_t) BinaryData::logoWithText_svgSize);
+    logoSmall_ = juce::Drawable::createFromImageData (
+        BinaryData::logo_svg, (size_t) BinaryData::logo_svgSize);
 }
 
 juce::Rectangle<int> OutFilterRow::cellBounds() const
@@ -439,8 +436,6 @@ juce::Rectangle<int> OutFilterRow::railBounds() const
 
 void OutFilterRow::resized()
 {
-    const float kW = (float) getWidth() / 626.0f;
-
     // Channel tab buttons (unlinked only): in the left gutter, Ch L centered
     // in the upper half of the graph, Ch R in the lower half — each level
     // with the middle of its channel's home territory.
@@ -584,67 +579,25 @@ float OutFilterRow::clampInside (float v, float lo, float hi)
 // ---------------------------------------------------------------------------
 void OutFilterRow::paint (juce::Graphics& g)
 {
-    const float kW = (float) getWidth() / 626.0f;
-
-    const int workareaX = (int)(GUIConstants::WORKAREA_X * kW);
-    const int workareaW = (int)(GUIConstants::WORKAREA_W * kW);
-    auto wa = juce::Rectangle<int> (workareaX, 0, workareaW, getHeight()).toFloat();
-
-    // --- Tab fills (only when unlinked).
-    // GUI WIP: tabs hidden in unlinked mode; A/B logic still intact, view matches linked.
-    if (false && ! linked_)
-    {
-        const int tabW  = (int)(kTabWidth * kW);
-        const int halfH = getHeight() / 2;
-
-        auto tabARect = juce::Rectangle<int> (workareaX, 0, tabW, halfH).toFloat();
-        auto tabBRect = juce::Rectangle<int> (workareaX, halfH, tabW, getHeight() - halfH).toFloat();
-
-        if (activeChan_ == 0)
-        {
-            g.setColour (juce::Colour (GC::FRAC_SELECT));
-            g.fillRect (tabARect);
-            g.setColour (juce::Colour (GC::FRAC_BG));
-            g.fillRect (tabBRect);
-        }
-        else
-        {
-            g.setColour (juce::Colour (GC::FRAC_BG));
-            g.fillRect (tabARect);
-            g.setColour (juce::Colour (GC::FRAC_SELECT));
-            g.fillRect (tabBRect);
-        }
-
-        // Horizontal divider between A and B.
-        g.setColour (juce::Colour (GC::FAFO_TEXT));
-        g.fillRect ((float)workareaX, (float)halfH - 0.5f, (float)tabW, 1.0f);
-
-        // Vertical divider between tab column and unified cell.
-        g.fillRect ((float)(workareaX + tabW) - 0.5f, wa.getY(), 1.0f, wa.getHeight());
-
-        // Tab letters.
-        g.setFont (getAveriaFont (22.0f));
-        for (int t = 0; t < 2; ++t)
-        {
-            auto& r = (t == 0) ? tabARect : tabBRect;
-            const juce::String s = channelModeLetter (msMode_, t);
-            g.setColour (juce::Colours::black.withAlpha (0.6f));
-            g.drawText (s, r.translated (1.0f, 1.0f).toNearestInt(),
-                        juce::Justification::centred, false);
-            g.setColour (juce::Colour (GC::FRAC_TEXT));
-            g.drawText (s, r.toNearestInt(), juce::Justification::centred, false);
-        }
-    }
-
-    // --- Control rail panel: filled zone with a faint border, same visual
-    //     family as the graph area, so the controls sit in a designed panel
-    //     rather than floating on the window background.
+    // --- Control rail panel: filled rounded zone, same visual family as the
+    //     graph area, so the controls sit in a designed panel rather than
+    //     floating on the window background.
     {
         const auto rail = railBounds().toFloat();
-        g.setColour (juce::Colour (GC::ZONE_BG));
-        g.fillRoundedRectangle (rail, 6.0f);
-        g.setColour (juce::Colour (GC::BTN_BORDER).withAlpha (0.6f));
-        g.drawRoundedRectangle (rail.reduced (0.5f), 6.0f, 1.0f);
+        g.setColour (juce::Colour (GC::SANE_ZONE_BG));
+        g.fillRoundedRectangle (rail, GUIConstants::BTN_RAD);
+
+        // Small Way Audio mark in the open space between the Ch L buttons
+        // and the link button.
+        if (showBranding_ && logoSmall_ != nullptr)
+        {
+            const float top    = (float) eqModeXBtnA_.getBottom();
+            const float bottom = (float) linkBtn_.getY();
+            const auto  slot   = juce::Rectangle<float> (rail.getX(), top, rail.getWidth(), bottom - top)
+                                     .reduced (0.0f, 9.0f);
+            if (slot.getHeight() > 8.0f)
+                logoSmall_->drawWithin (g, slot, juce::RectanglePlacement::centred, 1.0f);
+        }
     }
 
     // --- Unified filter cell.
@@ -652,49 +605,6 @@ void OutFilterRow::paint (juce::Graphics& g)
 
     // Channel identity is shown by the gutter tab buttons (tabA_/tabB_,
     // positioned in resized()) — no painted labels inside the cell.
-
-    // --- Active outline (only when unlinked): single closed path in FAFO_TEXT gold.
-    // GUI WIP: outline hidden in unlinked mode (matches linked view).
-    if (false && ! linked_)
-    {
-        const float tabW = (float)(int)(kTabWidth * kW);
-        const float r    = 3.0f;
-
-        juce::Path outline;
-
-        if (activeChan_ == 0)
-        {
-            outline.startNewSubPath (wa.getX() + r,    wa.getY());
-            outline.lineTo          (wa.getRight(),    wa.getY());
-            outline.lineTo          (wa.getRight(),    wa.getBottom());
-            outline.lineTo          (wa.getX() + tabW, wa.getBottom());
-            outline.lineTo          (wa.getX() + tabW, wa.getY() + wa.getHeight() * 0.5f);
-            outline.lineTo          (wa.getX() + r,    wa.getY() + wa.getHeight() * 0.5f);
-            outline.quadraticTo     (wa.getX(), wa.getY() + wa.getHeight() * 0.5f,
-                                     wa.getX(), wa.getY() + wa.getHeight() * 0.5f - r);
-            outline.lineTo          (wa.getX(), wa.getY() + r);
-            outline.quadraticTo     (wa.getX(), wa.getY(),
-                                     wa.getX() + r, wa.getY());
-        }
-        else
-        {
-            outline.startNewSubPath (wa.getX() + r,    wa.getBottom());
-            outline.lineTo          (wa.getRight(),    wa.getBottom());
-            outline.lineTo          (wa.getRight(),    wa.getY());
-            outline.lineTo          (wa.getX() + tabW, wa.getY());
-            outline.lineTo          (wa.getX() + tabW, wa.getY() + wa.getHeight() * 0.5f);
-            outline.lineTo          (wa.getX() + r,    wa.getY() + wa.getHeight() * 0.5f);
-            outline.quadraticTo     (wa.getX(), wa.getY() + wa.getHeight() * 0.5f,
-                                     wa.getX(), wa.getY() + wa.getHeight() * 0.5f + r);
-            outline.lineTo          (wa.getX(), wa.getBottom() - r);
-            outline.quadraticTo     (wa.getX(), wa.getBottom(),
-                                     wa.getX() + r, wa.getBottom());
-        }
-
-        outline.closeSubPath();
-        g.setColour (juce::Colour (GC::FAFO_TEXT));
-        g.strokePath (outline, juce::PathStrokeType (1.0f));
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -761,7 +671,7 @@ void OutFilterRow::paintUnifiedFilterCell (juce::Graphics& g, juce::Rectangle<in
     {
         const float xHp = freqToX (hpHz, r);
         const float xLp = freqToX (lpHz, r);
-        g.setColour (juce::Colour (GC::FRAC_SELECT));
+        g.setColour (juce::Colour (GC::DISPLAY_SHADERS).withAlpha (0.1f));
         // Left region (below HP cutoff)
         g.fillRect (innerF.getX(), innerF.getY(), xHp - innerF.getX(), innerF.getHeight());
         // Right region (above LP cutoff)
@@ -769,7 +679,7 @@ void OutFilterRow::paintUnifiedFilterCell (juce::Graphics& g, juce::Rectangle<in
     }
 
     // Faint 0 dB centerline — clipped to the inner strip.
-    g.setColour (juce::Colour (GC::FAFO_TEXT).withAlpha (0.18f));
+    g.setColour (juce::Colour (GC::DISPLAY_SHADERS).withAlpha (0.12f));
     g.fillRect (innerF.getX(), cy - 0.5f, innerF.getWidth(), 1.0f);
 
     // --- Branding watermarks — drawn after the background/shading, before the
@@ -777,8 +687,8 @@ void OutFilterRow::paintUnifiedFilterCell (juce::Graphics& g, juce::Rectangle<in
     if (showBranding_)
     {
         // "WayQ" wordmark, centred in the bottom-left quadrant. Same model as
-        // RhythmEcho's title: Amarna face, split colours ("Way" teal / "Q"
-        // gold), half-transparent.
+        // RhythmEcho's title: split in the logo's two colours ("Way" teal /
+        // "Q" gold).
         const auto quadTL = juce::Rectangle<float> (innerF.getX(), cy,
                                                     innerF.getWidth() * 0.5f,
                                                     innerF.getHeight() * 0.5f);
@@ -805,22 +715,20 @@ void OutFilterRow::paintUnifiedFilterCell (juce::Graphics& g, juce::Rectangle<in
         for (int i = 0; i < ga.getNumGlyphs(); ++i)
             (i < 3 ? gaWay : gaQ).addGlyph (ga.getGlyph (i));
 
-        g.setColour (juce::Colour (GC::TITLE_RHYTHM).withAlpha (kWordmarkAlpha));
+        g.setColour (juce::Colour (GC::BRAND_TEAL).withAlpha (kWordmarkAlpha));
         gaWay.draw (g);
-        g.setColour (juce::Colour (GC::TITLE_ECHO).withAlpha (kWordmarkAlpha));
+        g.setColour (juce::Colour (GC::BRAND_GOLD).withAlpha (kWordmarkAlpha));
         gaQ.draw (g);
 
-        // Way Music logo, centred in the top-right quadrant.
-        if (wayMusicLogo_.isValid())
+        // Way Audio logo, centred in the top-right quadrant.
+        if (logoLarge_ != nullptr)
         {
             const auto quadBR = juce::Rectangle<float> (innerF.getCentreX(), innerF.getY(),
                                                         innerF.getWidth() * 0.5f,
                                                         innerF.getHeight() * 0.5f)
                                     .reduced (innerF.getWidth()  * 0.04f,
                                               innerF.getHeight() * 0.06f);
-            g.setOpacity (kLogoAlpha);
-            g.drawImage (wayMusicLogo_, quadBR, juce::RectanglePlacement::centred);
-            g.setOpacity (1.0f);
+            logoLarge_->drawWithin (g, quadBR, juce::RectanglePlacement::centred, kLogoAlpha);
         }
     }
 
@@ -876,13 +784,13 @@ void OutFilterRow::paintUnifiedFilterCell (juce::Graphics& g, juce::Rectangle<in
             juce::Colour (GC::FREQ_BRIGHT).withAlpha (0.0f),  xF - haloHalfW, cy,
             juce::Colour (GC::FREQ_BRIGHT).withAlpha (0.0f),  xF + haloHalfW, cy,
             false);
-        grad.addColour (0.5, juce::Colour (GC::FREQ_BRIGHT).withAlpha (0.55f));
+        grad.addColour (0.5, juce::Colour (GC::FREQ_BRIGHT).withAlpha (0.4f));
         g.setGradientFill (grad);
         g.fillRect (juce::Rectangle<float> (xF - haloHalfW, innerF.getY(),
                                             2.0f * haloHalfW, innerF.getHeight())
                     .getIntersection (innerF));
 
-        g.setColour (juce::Colour (GC::FAFO_TEXT).withAlpha (0.65f));
+        g.setColour (juce::Colour (GC::DISPLAY_SHADERS).withAlpha (0.25f));
         g.fillRect (xF - 0.5f, innerF.getY(), 1.0f, innerF.getHeight());
     }
 
@@ -921,7 +829,7 @@ void OutFilterRow::paintUnifiedFilterCell (juce::Graphics& g, juce::Rectangle<in
     {
         const float labelHeight = (float) GF::SUB_LABEL_SIZE;
         g.setColour (juce::Colour (GC::FRAC_TEXT).withAlpha (0.65f));
-        g.setFont (getAveriaFont (labelHeight));
+        g.setFont (getBarlowFont (labelHeight));
         for (float f : { 100.0f, 1000.0f, 10000.0f })
         {
             const float fx = freqToX (f, r);
@@ -937,7 +845,7 @@ void OutFilterRow::paintUnifiedFilterCell (juce::Graphics& g, juce::Rectangle<in
     {
         const float labelHeight = (float) GF::SUB_LABEL_SIZE;
         g.setColour (juce::Colour (GC::LABEL).withAlpha (0.65f));
-        g.setFont (getAveriaFont (labelHeight));
+        g.setFont (getBarlowFont (labelHeight));
         for (int db : { -12, -6, 6, 12 })
         {
             const float py = gainToY ((float) db, r);
@@ -974,7 +882,7 @@ void OutFilterRow::paintTiltDot (juce::Graphics& g, float x, float y, bool isAct
 {
     const float r    = isActive ? (float) kHandleDotR : (float) kHandleDotR * 0.75f;
     const float alpha = isActive ? 1.0f : 0.6f;
-    g.setColour (juce::Colour (GC::FAFO_TEXT).withAlpha (alpha));
+    g.setColour (juce::Colour (GC::BTN_GOLD).withMultipliedLightness (1.2f).withAlpha (alpha));
     g.fillEllipse (x - r, y - r, r * 2.0f, r * 2.0f);
     // Horizontal line through centre to distinguish from bell dot
     g.setColour (juce::Colour (GC::FRAC_BG).withAlpha (alpha));
@@ -1003,7 +911,7 @@ void OutFilterRow::paintYinyangHandle (juce::Graphics& g, const char* childId, f
 
 void OutFilterRow::paintBellPeakDot (juce::Graphics& g, float x, float y)
 {
-    g.setColour (juce::Colour (GC::FAFO_TEXT));
+    g.setColour (juce::Colour (GC::BTN_GOLD));
     g.fillEllipse (x - kHandleDotR, y - kHandleDotR,
                    kHandleDotR * 2.0f, kHandleDotR * 2.0f);
     g.setColour (juce::Colour (GC::FRAC_BG));
@@ -1016,7 +924,7 @@ void OutFilterRow::paintCutoffHandle (juce::Graphics& g, float x, float y0, floa
     const float lineWidth  = isActive ? 2.0f : 1.0f;
     const float handleDotR = isActive ? kHandleDotR : (kHandleDotR * 0.75f);
 
-    g.setColour (juce::Colour (GC::FAFO_TEXT).withAlpha (isActive ? 1.0f : 0.6f));
+    g.setColour (juce::Colour (GC::BTN_GOLD).withAlpha (isActive ? 1.0f : 0.6f));
     g.fillRect (x - lineWidth * 0.5f, y0, lineWidth, y1 - y0);
 
     g.fillEllipse (x - handleDotR, dotY - handleDotR,
@@ -1033,7 +941,7 @@ void OutFilterRow::paintQBracket (juce::Graphics& g, float anchorX, float anchor
     const float alpha = isActive ? 0.75f : 0.35f;
     const float lw    = isActive ? 5.0f : 3.0f;
 
-    g.setColour (juce::Colour (GC::FAFO_TEXT).withAlpha (alpha));
+    g.setColour (juce::Colour (GC::BTN_GOLD).withMultipliedLightness (1.2f).withAlpha (alpha));
 
     const float armX0 = (direction > 0) ? anchorX : tipX;
     const float armX1 = (direction > 0) ? tipX    : anchorX;
@@ -1955,7 +1863,7 @@ void OutFilterRow::paintHoverReadout (juce::Graphics& g, juce::Rectangle<int> ce
 {
     const juce::String text = "Freq: " + formatFreq (hoverFreqHz_) + "    Gain: " + formatGain (hoverGainDb_);
 
-    const auto font = getAveriaFont (GF::SUB_LABEL_SIZE);
+    const auto font = getBarlowFont (GF::SUB_LABEL_SIZE);
     g.setFont (font);
     const int textW = font.getStringWidth (text);
     const int textH = (int) font.getHeight();
@@ -1982,7 +1890,7 @@ void OutFilterRow::paintHoverReadout (juce::Graphics& g, juce::Rectangle<int> ce
     g.setColour (juce::Colour (GC::BTN_BORDER));
     g.drawRoundedRectangle (chip.toFloat().reduced (0.5f, 0.5f), cornerSize, 1.0f);
 
-    g.setColour (juce::Colour (GC::BTN_TEXT));
+    g.setColour (juce::Colour (GC::BTN_OFF_TEXT));
     g.drawFittedText (text, chip.reduced (kPadX, kPadY), juce::Justification::centred, 1);
 }
 

@@ -14,3 +14,8 @@ backup/
 .vs/
 error.log
 *.tmp
+
+# Local Claude working files (issue plans, code graphs, skills)
+claude/
+src/graphify-out/
+.claude/skills/
